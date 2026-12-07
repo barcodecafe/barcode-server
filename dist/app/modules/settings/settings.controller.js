@@ -15,6 +15,7 @@ const auth_1 = require("../../middlewares/auth");
 const getSettingsController = (_req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const settings = yield settings_service_1.SettingsService.getSettingsService();
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.status(200).json({ success: true, data: settings });
     }
     catch (error) {

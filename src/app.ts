@@ -160,8 +160,10 @@ const isPublicCatalogueRead = (req: Request): boolean =>
 // 60s is a deliberate compromise: long enough that a customer clicking through
 // the menu re-reads from cache instead of the server, short enough that an
 // admin's edit shows up while they are still looking at it.
+// Exclude /api/settings so live feature toggles (Self-Pickup, Free Delivery, Notice)
+// propagate immediately without a 60s-360s stale browser cache.
 app.use((req: Request, res: Response, next: NextFunction) => {
-  if (isPublicCatalogueRead(req)) {
+  if (isPublicCatalogueRead(req) && !req.originalUrl.startsWith('/api/settings')) {
     res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
   }
   next();

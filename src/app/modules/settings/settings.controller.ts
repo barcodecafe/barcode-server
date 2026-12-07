@@ -6,6 +6,7 @@ import { isSuperAdminRole } from '../../middlewares/auth';
 const getSettingsController = async (_req: Request, res: Response) => {
   try {
     const settings = await SettingsService.getSettingsService();
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.status(200).json({ success: true, data: settings });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
