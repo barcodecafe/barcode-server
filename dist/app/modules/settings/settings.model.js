@@ -28,6 +28,16 @@ exports.DEFAULT_SETTINGS = {
     maintenanceNoticeText: '⚠️ Notice: Our displayed products are not for sale (uploaded strictly for experimental purposes). Also, we are updating our server system right now, so some features might be slower than usual!',
     // 🎁 Loyalty Rewards Settings Defaults
     loyaltyRedemptionEnabled: false,
+    // 🛍️ Order Fulfillment Mode Defaults (Home Delivery is default; Self-Pickup off by default)
+    selfPickupEnabled: false,
+    // 📊 Digital Marketing & Analytics Defaults
+    gtmId: '',
+    ga4MeasurementId: '',
+    metaPixelId: '',
+    tiktokPixelId: '',
+    clarityProjectId: '',
+    googleSiteVerification: '',
+    facebookDomainVerification: '',
 };
 const settingsSchema = new mongoose_1.Schema({
     logoLight: { type: String, default: '' },
@@ -69,6 +79,16 @@ const settingsSchema = new mongoose_1.Schema({
     },
     // 🎁 Loyalty Rewards Settings
     loyaltyRedemptionEnabled: { type: Boolean, default: false },
+    // 🛍️ Order Fulfillment Mode Control
+    selfPickupEnabled: { type: Boolean, default: false },
+    // 📊 Digital Marketing & Analytics
+    gtmId: { type: String, default: '' },
+    ga4MeasurementId: { type: String, default: '' },
+    metaPixelId: { type: String, default: '' },
+    tiktokPixelId: { type: String, default: '' },
+    clarityProjectId: { type: String, default: '' },
+    googleSiteVerification: { type: String, default: '' },
+    facebookDomainVerification: { type: String, default: '' },
 }, {
     timestamps: true,
     toJSON: {

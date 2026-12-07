@@ -38,9 +38,13 @@ const updateSettingsService = (payload) => __awaiter(void 0, void 0, void 0, fun
     yield doc.save();
     return doc;
 });
-const resetSettingsService = () => __awaiter(void 0, void 0, void 0, function* () {
+const resetSettingsService = (opts) => __awaiter(void 0, void 0, void 0, function* () {
     const doc = yield getSettingsService();
+    const prevSelfPickup = Boolean(doc.selfPickupEnabled);
     Object.assign(doc, settings_model_1.DEFAULT_SETTINGS);
+    if (opts === null || opts === void 0 ? void 0 : opts.preserveSelfPickup) {
+        doc.selfPickupEnabled = prevSelfPickup;
+    }
     yield doc.save();
     return doc;
 });

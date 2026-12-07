@@ -3,9 +3,10 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import config from '../config';
+import { User } from '../modules/user/user.model';
 
-// JWT Authentication middleware — verifies the Bearer token and attaches req.user
-export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
+// JWT Authentication middleware — verifies the Bearer token, checks DB revocation/deletion, and attaches live user claims
+export const authMiddleware = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -15,8 +16,31 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction) 
   const token = authHeader.split(' ')[1];
 
   try {
-    const decoded = jwt.verify(token, config.jwt.access_secret);
-    (req as any).user = decoded;
+    const decoded = jwt.verify(token, config.jwt.access_secret) as any;
+    if (!decoded?._id) {
+      return res.status(403).json({ success: false, message: 'Invalid or expired token' });
+    }
+
+    const dbUser = await User.findOne({
+      _id: decoded._id,
+      isDeleted: { $ne: true },
+    })
+      .select('role permissions assignedBranches tokenVersion email')
+      .lean();
+
+    if (!dbUser || Number(dbUser.tokenVersion ?? 0) !== Number(decoded.tokenVersion ?? 0)) {
+      return res.status(403).json({ success: false, message: 'Invalid or expired token' });
+    }
+
+    (req as any).user = {
+      ...decoded,
+      _id: String(dbUser._id),
+      role: dbUser.role,
+      email: dbUser.email || decoded.email || '',
+      permissions: Array.isArray(dbUser.permissions) ? dbUser.permissions : [],
+      assignedBranches: Array.isArray(dbUser.assignedBranches) ? dbUser.assignedBranches : [],
+      tokenVersion: Number(dbUser.tokenVersion ?? 0),
+    };
     next();
   } catch (err) {
     return res.status(403).json({ success: false, message: 'Invalid or expired token' });
@@ -26,19 +50,37 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction) 
 // Optional auth — attaches req.user when a valid Bearer token is present but
 // never blocks the request. Lets a public endpoint quietly tailor its response
 // for a logged-in admin (e.g. include hidden records) without gating the route.
-export const optionalAuth = (req: Request, _res: Response, next: NextFunction) => {
+export const optionalAuth = async (req: Request, _res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     try {
-      (req as any).user = jwt.verify(authHeader.split(' ')[1], config.jwt.access_secret);
+      const decoded = jwt.verify(authHeader.split(' ')[1], config.jwt.access_secret) as any;
+      if (decoded?._id) {
+        const dbUser = await User.findOne({
+          _id: decoded._id,
+          isDeleted: { $ne: true },
+        })
+          .select('role permissions assignedBranches tokenVersion email')
+          .lean();
+
+        if (dbUser && Number(dbUser.tokenVersion ?? 0) === Number(decoded.tokenVersion ?? 0)) {
+          (req as any).user = {
+            ...decoded,
+            _id: String(dbUser._id),
+            role: dbUser.role,
+            email: dbUser.email || decoded.email || '',
+            permissions: Array.isArray(dbUser.permissions) ? dbUser.permissions : [],
+            assignedBranches: Array.isArray(dbUser.assignedBranches) ? dbUser.assignedBranches : [],
+            tokenVersion: Number(dbUser.tokenVersion ?? 0),
+          };
+        }
+      }
     } catch {
       // ignore an invalid/expired token on a public route
     }
   }
   next();
 };
-
-import { User } from '../modules/user/user.model';
 
 export const SUPER_ADMIN_ROLES = ['super_admin', 'superadmin'];
 export const ADMIN_ROLES = ['admin', 'super_admin', 'superadmin', 'manager', 'restaurant_manager'];

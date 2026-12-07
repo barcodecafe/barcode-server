@@ -55,6 +55,7 @@ const coupon_service_1 = require("../coupon/coupon.service");
 const order_interface_1 = require("../order/order.interface");
 const order_service_1 = require("../order/order.service");
 const sslcommerz_service_1 = require("./sslcommerz.service");
+const marketing_capi_1 = require("../marketing/marketing.capi");
 // 🔒 demo mode (free payments) production-এ চলতে দেওয়া যাবে না (QA §2.2)
 const isProdDemo = () => config_1.default.node_env === 'production' && (0, sslcommerz_service_1.isDemoMode)();
 // tran_id → order. আমরা order-এর নিজের ObjectId কেই tran_id হিসেবে পাঠাই, তাই
@@ -127,6 +128,9 @@ const markOrderPaid = (order, tranId, meta) => __awaiter(void 0, void 0, void 0,
         catch (sErr) {
             console.error('Socket emit on paid order failed:', sErr);
         }
+    }
+    if (updated) {
+        (0, marketing_capi_1.trackServerPurchase)(updated).catch(() => { });
     }
     return updated;
 });

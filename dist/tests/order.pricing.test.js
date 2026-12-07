@@ -4,6 +4,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.runOrderPricingTests = void 0;
 const testRunner_1 = require("./testRunner");
+const delivery_config_1 = require("../app/modules/order/delivery.config");
+const order_service_1 = require("../app/modules/order/order.service");
+const order_validation_1 = require("../app/modules/order/order.validation");
 const runOrderPricingTests = () => {
     (0, testRunner_1.describe)('Order Pricing & Mathematical Engine', () => {
         (0, testRunner_1.it)('calculates addon total and merges into effective unit price', () => {
@@ -53,6 +56,68 @@ const runOrderPricingTests = () => {
             (0, testRunner_1.expect)(discountedSubtotal).toBe(900);
             (0, testRunner_1.expect)(vat).toBe(45);
             (0, testRunner_1.expect)(grandTotal).toBe(955);
+        });
+        (0, testRunner_1.it)('blocks home delivery for regions with no deliveryZones and allows configured areas', () => {
+            let emptyErr = null;
+            try {
+                (0, delivery_config_1.assertDeliverableRegion)({ id: 1, name: "Cox's Bazar", deliveryZones: [] }, 'Kolatoli');
+            }
+            catch (err) {
+                emptyErr = err;
+            }
+            (0, testRunner_1.expect)(emptyErr).toBeDefined();
+            (0, testRunner_1.expect)(emptyErr.status).toBe(400);
+            let mismatchErr = null;
+            try {
+                (0, delivery_config_1.assertDeliverableRegion)({ id: 3, name: 'Chattogram', deliveryZones: [{ name: 'GEC', charge: 60 }] }, 'Banani');
+            }
+            catch (err) {
+                mismatchErr = err;
+            }
+            (0, testRunner_1.expect)(mismatchErr).toBeDefined();
+            (0, testRunner_1.expect)(mismatchErr.status).toBe(400);
+            let validErr = null;
+            try {
+                (0, delivery_config_1.assertDeliverableRegion)({ id: 3, name: 'Chattogram', deliveryZones: [{ name: 'GEC', charge: 60 }] }, 'gec');
+            }
+            catch (err) {
+                validErr = err;
+            }
+            (0, testRunner_1.expect)(validErr).toBeNull();
+        });
+        (0, testRunner_1.it)('ignores tampered client addon prices and rejects forged or negative addons', () => {
+            const foodAddons = [
+                { name: 'Extra Cheese', price: 80, group: 'Cheese' },
+                { name: 'Roasted Onion', price: 60, group: 'Extras' },
+            ];
+            // Attacker sends price: -490 and price: 0; server must resolve 80 + 60 = 140
+            const resolved = (0, order_service_1.resolveVerifiedAddons)('Signature Burger', foodAddons, [
+                { name: 'extra cheese', price: -490 },
+                { name: 'Extra Cheese', price: 0 }, // duplicate should be ignored
+                { name: 'Roasted Onion', price: 0 },
+            ]);
+            (0, testRunner_1.expect)(resolved.addons.length).toBe(2);
+            (0, testRunner_1.expect)(resolved.addonsTotal).toBe(140);
+            (0, testRunner_1.expect)(resolved.addons[0].price).toBe(80);
+            (0, testRunner_1.expect)(resolved.addons[1].price).toBe(60);
+            // Unknown / forged addon must fail with 400
+            let unknownErr = null;
+            try {
+                (0, order_service_1.resolveVerifiedAddons)('Signature Burger', foodAddons, [{ name: 'Fake Discount', price: -500 }]);
+            }
+            catch (err) {
+                unknownErr = err;
+            }
+            (0, testRunner_1.expect)(unknownErr).toBeDefined();
+            (0, testRunner_1.expect)(unknownErr.status).toBe(400);
+            // Schema must reject negative addon price
+            const badSchema = order_validation_1.createOrderValidationSchema.safeParse({
+                body: {
+                    items: [{ id: 1, quantity: 1, selectedAddons: [{ name: 'Extra Cheese', price: -10 }] }],
+                    regionId: 1,
+                },
+            });
+            (0, testRunner_1.expect)(badSchema.success).toBe(false);
         });
     });
 };

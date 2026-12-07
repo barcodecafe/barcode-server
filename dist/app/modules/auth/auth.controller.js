@@ -11,11 +11,13 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthController = void 0;
 const auth_service_1 = require("./auth.service");
+const marketing_capi_1 = require("../marketing/marketing.capi");
 // POST /api/auth/register → { user, token }
 const registerController = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a, _b, _c, _d;
     try {
         const result = yield auth_service_1.AuthService.registerUser(req.body);
+        (0, marketing_capi_1.trackServerSignup)(result === null || result === void 0 ? void 0 : result.user).catch(() => { });
         res.status(201).json({
             success: true,
             message: 'Registration successful',
@@ -56,7 +58,7 @@ const requestOtpController = (req, res) => __awaiter(void 0, void 0, void 0, fun
         const result = yield auth_service_1.AuthService.requestEmailOtp(req.body.phone);
         res.status(200).json({
             success: true,
-            message: 'OTP sent to your registered email address.',
+            message: result.message,
             data: result,
         });
     }
@@ -89,9 +91,19 @@ const getMeController = (req, res) => __awaiter(void 0, void 0, void 0, function
         res.status(error.status || 500).json({ success: false, message: error.message });
     }
 });
-// POST /api/auth/logout — JWT stateless
-const logoutController = (_req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    res.status(200).json({ success: true, message: 'Logged out successfully' });
+// POST /api/auth/logout — increments tokenVersion to revoke the active JWT
+const logoutController = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
+    try {
+        const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a._id;
+        if (userId) {
+            yield auth_service_1.AuthService.logoutUser(userId);
+        }
+        res.status(200).json({ success: true, message: 'Logged out successfully' });
+    }
+    catch (error) {
+        res.status(error.status || 500).json({ success: false, message: error.message });
+    }
 });
 exports.AuthController = {
     registerController,

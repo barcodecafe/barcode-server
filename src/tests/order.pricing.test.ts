@@ -2,6 +2,9 @@
 // Automated Tests: Order Pricing, Addons Math, BOGO, Subtotal, VAT, Delivery
 
 import { describe, it, expect } from './testRunner';
+import { assertDeliverableRegion } from '../app/modules/order/delivery.config';
+import { resolveVerifiedAddons } from '../app/modules/order/order.service';
+import { createOrderValidationSchema } from '../app/modules/order/order.validation';
 
 export const runOrderPricingTests = () => {
   describe('Order Pricing & Mathematical Engine', () => {
@@ -63,6 +66,78 @@ export const runOrderPricingTests = () => {
       expect(discountedSubtotal).toBe(900);
       expect(vat).toBe(45);
       expect(grandTotal).toBe(955);
+    });
+
+    it('blocks home delivery for regions with no deliveryZones and allows configured areas', () => {
+      let emptyErr: any = null;
+      try {
+        assertDeliverableRegion({ id: 1, name: "Cox's Bazar", deliveryZones: [] }, 'Kolatoli');
+      } catch (err) {
+        emptyErr = err;
+      }
+      expect(emptyErr).toBeDefined();
+      expect(emptyErr.status).toBe(400);
+
+      let mismatchErr: any = null;
+      try {
+        assertDeliverableRegion(
+          { id: 3, name: 'Chattogram', deliveryZones: [{ name: 'GEC', charge: 60 }] },
+          'Banani',
+        );
+      } catch (err) {
+        mismatchErr = err;
+      }
+      expect(mismatchErr).toBeDefined();
+      expect(mismatchErr.status).toBe(400);
+
+      let validErr: any = null;
+      try {
+        assertDeliverableRegion(
+          { id: 3, name: 'Chattogram', deliveryZones: [{ name: 'GEC', charge: 60 }] },
+          'gec',
+        );
+      } catch (err) {
+        validErr = err;
+      }
+      expect(validErr).toBeNull();
+    });
+
+    it('ignores tampered client addon prices and rejects forged or negative addons', () => {
+      const foodAddons = [
+        { name: 'Extra Cheese', price: 80, group: 'Cheese' },
+        { name: 'Roasted Onion', price: 60, group: 'Extras' },
+      ];
+
+      // Attacker sends price: -490 and price: 0; server must resolve 80 + 60 = 140
+      const resolved = resolveVerifiedAddons('Signature Burger', foodAddons, [
+        { name: 'extra cheese', price: -490 },
+        { name: 'Extra Cheese', price: 0 }, // duplicate should be ignored
+        { name: 'Roasted Onion', price: 0 },
+      ]);
+
+      expect(resolved.addons.length).toBe(2);
+      expect(resolved.addonsTotal).toBe(140);
+      expect(resolved.addons[0].price).toBe(80);
+      expect(resolved.addons[1].price).toBe(60);
+
+      // Unknown / forged addon must fail with 400
+      let unknownErr: any = null;
+      try {
+        resolveVerifiedAddons('Signature Burger', foodAddons, [{ name: 'Fake Discount', price: -500 }]);
+      } catch (err) {
+        unknownErr = err;
+      }
+      expect(unknownErr).toBeDefined();
+      expect(unknownErr.status).toBe(400);
+
+      // Schema must reject negative addon price
+      const badSchema = createOrderValidationSchema.safeParse({
+        body: {
+          items: [{ id: 1, quantity: 1, selectedAddons: [{ name: 'Extra Cheese', price: -10 }] }],
+          regionId: 1,
+        },
+      });
+      expect(badSchema.success).toBe(false);
     });
   });
 };

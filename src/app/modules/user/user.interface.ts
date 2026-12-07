@@ -1,3 +1,5 @@
+import type { IMarketingAttribution } from '../marketing/marketing.attribution';
+
 export type TUserRole = 'user' | 'rider' | 'manager' | 'restaurant_manager' | 'admin' | 'super_admin' | 'superadmin';
 
 // ফ্রন্ট এন্ড এই shape আশা করে (passwordHash কখনো রিটার্ন হবে না)
@@ -31,6 +33,12 @@ export interface IUser {
   resetOtp?: string | null;
   resetOtpExpires?: Date | null;
   resetOtpAttempts?: number;
+  resetOtpLastSentAt?: Date | null;
+
+  // 🔒 Session revocation counter (incremented on password reset/change & logout)
+  tokenVersion?: number;
+
+  attribution?: IMarketingAttribution;
 
   isDeleted?: boolean;
   createdAt?: Date;

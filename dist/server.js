@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -20,7 +53,7 @@ const socket_io_1 = require("socket.io");
 const redis_adapter_1 = require("@socket.io/redis-adapter");
 const ioredis_1 = __importDefault(require("ioredis"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
-const app_1 = __importDefault(require("./app"));
+const app_1 = __importStar(require("./app"));
 const config_1 = __importDefault(require("./app/config"));
 const order_model_1 = require("./app/modules/order/order.model");
 const order_service_1 = require("./app/modules/order/order.service");
@@ -29,6 +62,7 @@ const feedback_model_1 = require("./app/modules/feedback/feedback.model");
 const paymentReconciliation_worker_1 = require("./app/modules/payment/paymentReconciliation.worker");
 const orderAlert_worker_1 = require("./app/modules/order/orderAlert.worker");
 const auth_1 = require("./app/middlewares/auth");
+const user_model_1 = require("./app/modules/user/user.model");
 // ─── Vercel Serverless: Cache connection ───
 let cached = global.mongoose;
 if (!cached) {
@@ -133,8 +167,9 @@ const server = http_1.default.createServer(app_1.default);
 // ─── Socket.io Initialization ───
 exports.io = new socket_io_1.Server(server, {
     cors: {
-        origin: '*',
+        origin: app_1.allowedOrigins,
         methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+        credentials: true,
     },
 });
 // ⚡ Multi-core Cluster Adapter for Socket.IO when Redis is configured
@@ -166,8 +201,8 @@ if (config_1.default.redis_url) {
 }
 app_1.default.set('io', exports.io);
 // 🔒 Socket.io Authentication Handshake Middleware
-exports.io.use((socket, next) => {
-    var _a, _b;
+exports.io.use((socket, next) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a, _b, _c, _d, _e;
     try {
         const rawToken = ((_a = socket.handshake.auth) === null || _a === void 0 ? void 0 : _a.token) || ((_b = socket.handshake.headers) === null || _b === void 0 ? void 0 : _b.authorization);
         if (rawToken) {
@@ -175,17 +210,35 @@ exports.io.use((socket, next) => {
                 ? String(rawToken).split(' ')[1]
                 : String(rawToken);
             const decoded = jsonwebtoken_1.default.verify(token, config_1.default.jwt.access_secret);
-            socket.data.user = decoded;
+            if (decoded === null || decoded === void 0 ? void 0 : decoded._id) {
+                const dbUser = yield user_model_1.User.findOne({ _id: decoded._id, isDeleted: { $ne: true } })
+                    .select('role email tokenVersion')
+                    .lean();
+                if (dbUser && Number((_c = dbUser.tokenVersion) !== null && _c !== void 0 ? _c : 0) === Number((_d = decoded.tokenVersion) !== null && _d !== void 0 ? _d : 0)) {
+                    socket.data.user = {
+                        _id: String(dbUser._id),
+                        role: dbUser.role,
+                        email: dbUser.email,
+                        tokenVersion: Number((_e = dbUser.tokenVersion) !== null && _e !== void 0 ? _e : 0),
+                    };
+                }
+                else {
+                    socket.data.user = null;
+                }
+            }
+            else {
+                socket.data.user = null;
+            }
         }
         else {
             socket.data.user = null;
         }
     }
-    catch (_c) {
+    catch (_f) {
         socket.data.user = null;
     }
     next();
-});
+}));
 // ⚡ Socket Connections & Real-time Events Listener
 exports.io.on('connection', (socket) => {
     const user = socket.data.user;
@@ -201,13 +254,32 @@ exports.io.on('connection', (socket) => {
     if (userId) {
         socket.join(`user:${userId}`);
     }
-    socket.on('join_order_room', (orderId) => {
-        if (orderId && typeof orderId === 'string') {
-            socket.join(`order:${orderId}`);
+    socket.on('join_order_room', (orderId) => __awaiter(void 0, void 0, void 0, function* () {
+        var _a;
+        if (!orderId || typeof orderId !== 'string' || !userId)
+            return;
+        try {
+            if ((0, auth_1.isAdminRole)(role)) {
+                socket.join(`order:${orderId}`);
+                return;
+            }
+            const order = yield order_model_1.Order.findById(orderId).select('user.id riderId').lean();
+            if (!order)
+                return;
+            const isOwner = String(((_a = order.user) === null || _a === void 0 ? void 0 : _a.id) || '') === userId;
+            const isAssignedRider = role === 'rider' && String(order.riderId || '') === userId;
+            if (isOwner || isAssignedRider) {
+                socket.join(`order:${orderId}`);
+            }
         }
-    });
-    // 🔔 0. ক্লায়েন্ট/এডমিন কানেক্ট হলে ইনস্ট্যান্ট পেন্ডিং কাউন্ট রিকোয়েস্ট হ্যান্ডলার
+        catch (_b) {
+            // ignore invalid orderId
+        }
+    }));
+    // 🔔 0. Instant pending count request handler upon client/admin connection
     socket.on('get_pending_count', () => __awaiter(void 0, void 0, void 0, function* () {
+        if (!(0, auth_1.isAdminRole)(role))
+            return;
         try {
             const pendingCount = yield order_service_1.OrderService.getPendingCountService();
             socket.emit('pending_count_updated', {
@@ -220,9 +292,14 @@ exports.io.on('connection', (socket) => {
             // ignore
         }
     }));
-    // 🛒 1. নতুন অর্ডার প্লেস হলে (Targeted & Broadcast)
+    // 🛒 1. (Targeted & Broadcast — authenticated owner or admin only)
     socket.on('create_order', (newOrder) => __awaiter(void 0, void 0, void 0, function* () {
-        var _a;
+        var _a, _b;
+        if (!userId)
+            return;
+        const ownerId = String(((_a = newOrder === null || newOrder === void 0 ? void 0 : newOrder.user) === null || _a === void 0 ? void 0 : _a.id) || '');
+        if (!(0, auth_1.isAdminRole)(role) && ownerId !== userId)
+            return;
         const isOnlineUnpaid = ((newOrder === null || newOrder === void 0 ? void 0 : newOrder.paymentMethod) || 'cod') !== 'cod' && (newOrder === null || newOrder === void 0 ? void 0 : newOrder.paymentStatus) !== 'Paid';
         const isAwaiting = (newOrder === null || newOrder === void 0 ? void 0 : newOrder.status) === 'Awaiting Payment';
         if (!isOnlineUnpaid && !isAwaiting) {
@@ -232,7 +309,7 @@ exports.io.on('connection', (socket) => {
                 exports.io.to(`rider:${newOrder.riderId}`).emit('rider_new_delivery', newOrder);
             }
         }
-        if ((_a = newOrder === null || newOrder === void 0 ? void 0 : newOrder.user) === null || _a === void 0 ? void 0 : _a.id) {
+        if ((_b = newOrder === null || newOrder === void 0 ? void 0 : newOrder.user) === null || _b === void 0 ? void 0 : _b.id) {
             exports.io.to(`user:${newOrder.user.id}`).emit('order_created', newOrder);
         }
         try {
@@ -247,8 +324,10 @@ exports.io.on('connection', (socket) => {
             // ignore
         }
     }));
-    // 🚴 2. রাইডার অ্যাসাইন
+    // 🚴 2. (Admin only)
     socket.on('rider_order_assigned', (data) => {
+        if (!(0, auth_1.isAdminRole)(role))
+            return;
         exports.io.to('admins').emit('rider_order_assigned', data);
         exports.io.to('admins').emit('order_assigned', data);
         if (data === null || data === void 0 ? void 0 : data.riderId) {
@@ -260,6 +339,8 @@ exports.io.on('connection', (socket) => {
         }
     });
     socket.on('order_assigned', (data) => {
+        if (!(0, auth_1.isAdminRole)(role))
+            return;
         exports.io.to('admins').emit('order_assigned', data);
         if (data === null || data === void 0 ? void 0 : data.riderId) {
             exports.io.to(`rider:${data.riderId}`).emit('order_assigned', data);
@@ -268,9 +349,11 @@ exports.io.on('connection', (socket) => {
             exports.io.to(`order:${data.orderId || data.id}`).emit('order_updated', data);
         }
     });
-    // 🔄 3. অর্ডারের স্ট্যাটাস চেঞ্জ
+    // 🔄 3.  (Admin or Rider only)
     socket.on('order_status_updated', (data) => __awaiter(void 0, void 0, void 0, function* () {
         var _a, _b, _c, _d;
+        if (!(0, auth_1.isAdminRole)(role) && role !== 'rider')
+            return;
         exports.io.to('admins').emit('order_status_updated', data);
         if ((_a = data === null || data === void 0 ? void 0 : data.order) === null || _a === void 0 ? void 0 : _a.riderId) {
             exports.io.to(`rider:${data.order.riderId}`).emit('order_status_updated', data);
@@ -293,9 +376,11 @@ exports.io.on('connection', (socket) => {
             // ignore
         }
     }));
-    // 📝 4. ডাটা আপডেট
+    // 📝 4. (Admin or Rider only)
     socket.on('order_updated', (data) => {
         var _a;
+        if (!(0, auth_1.isAdminRole)(role) && role !== 'rider')
+            return;
         exports.io.to('admins').emit('order_updated', data);
         if (data === null || data === void 0 ? void 0 : data.riderId) {
             exports.io.to(`rider:${data.riderId}`).emit('order_updated', data);
@@ -307,8 +392,10 @@ exports.io.on('connection', (socket) => {
             exports.io.to(`order:${data._id || data.id}`).emit('order_updated', data);
         }
     });
-    // 🚴 5. রাইডার অর্ডারের স্ট্যাটাস আপডেট ব্রডকাস্ট
+    // 🚴 5. (Admin or Rider only)
     socket.on('rider_order_updated', (data) => {
+        if (!(0, auth_1.isAdminRole)(role) && role !== 'rider')
+            return;
         exports.io.to('admins').emit('rider_order_updated', data);
         if (data === null || data === void 0 ? void 0 : data.riderId) {
             exports.io.to(`rider:${data.riderId}`).emit('rider_order_updated', data);
@@ -317,22 +404,41 @@ exports.io.on('connection', (socket) => {
             exports.io.to(`order:${data._id || data.id}`).emit('order_updated', data);
         }
     });
-    // 💬 6. চ্যাট মেসেজ (Only to order room and admins)
-    socket.on('send_message', (data) => {
-        exports.io.to('admins').emit('new_chat_message', data);
-        if (data === null || data === void 0 ? void 0 : data.orderId) {
+    // 💬 6. (Authenticated participants only — order owner, assigned rider, or admin)
+    socket.on('send_message', (data) => __awaiter(void 0, void 0, void 0, function* () {
+        var _a;
+        if (!userId || !(data === null || data === void 0 ? void 0 : data.orderId) || typeof data.orderId !== 'string')
+            return;
+        try {
+            if (!(0, auth_1.isAdminRole)(role)) {
+                const order = yield order_model_1.Order.findById(data.orderId).select('user.id riderId').lean();
+                if (!order)
+                    return;
+                const isOwner = String(((_a = order.user) === null || _a === void 0 ? void 0 : _a.id) || '') === userId;
+                const isAssignedRider = role === 'rider' && String(order.riderId || '') === userId;
+                if (!isOwner && !isAssignedRider)
+                    return;
+            }
+            exports.io.to('admins').emit('new_chat_message', data);
             exports.io.to(`order:${data.orderId}`).emit('new_chat_message', data);
         }
-    });
-    // 💰 7. রাইডার ক্যাশ সেটেলমেন্ট সাবমিট
+        catch (_b) {
+            // ignore invalid orderId
+        }
+    }));
+    // 💰 7. (Admin or Rider only)
     socket.on('rider_cash_submitted', (data) => {
+        if (!(0, auth_1.isAdminRole)(role) && role !== 'rider')
+            return;
         exports.io.to('admins').emit('rider_cash_submitted', data);
         if (data === null || data === void 0 ? void 0 : data.riderId) {
             exports.io.to(`rider:${data.riderId}`).emit('order_updated', data);
         }
     });
-    // 💰 8. এডমিন ক্যাশ সেটেলমেন্ট কনফার্ম
+    // 💰 8. (Admin only)
     socket.on('rider_cash_settled', (data) => {
+        if (!(0, auth_1.isAdminRole)(role))
+            return;
         exports.io.to('admins').emit('rider_cash_settled', data);
         if (data === null || data === void 0 ? void 0 : data.riderId) {
             exports.io.to(`rider:${data.riderId}`).emit('rider_cash_settled', data);

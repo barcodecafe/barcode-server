@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isValidObjectId } from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { User } from './user.model';
 import { Order } from '../order/order.model';
 import {
@@ -204,10 +205,10 @@ const getPublicMembershipService = async (rawQuery: string) => {
   };
 };
 
-// self profile update — customer can update name, email, pickArea, address; phone & role are locked to loyalty ID
+// self profile update — customer can update name, email (requires current password), pickArea, address; phone & role are locked to loyalty ID
 const updateMeService = async (userId: string, payload: any) => {
   if (!isValidObjectId(userId)) return null;
-  const user = await User.findOne({ _id: userId, isDeleted: false });
+  const user = await User.findOne({ _id: userId, isDeleted: false }).select('+password');
   if (!user) return null;
 
   if (payload.name !== undefined && String(payload.name).trim()) {
@@ -216,19 +217,41 @@ const updateMeService = async (userId: string, payload: any) => {
 
   if (payload.email !== undefined) {
     const trimmedEmail = String(payload.email).trim().toLowerCase();
-    if (trimmedEmail && trimmedEmail !== user.email) {
-      // Check if email already exists for another active account
-      const existingUser = await User.findOne({
-        email: trimmedEmail,
-        _id: { $ne: userId },
-        isDeleted: false,
-      });
-      if (existingUser) {
-        const error: any = new Error('This email address is already registered to another account.');
-        error.status = 409;
+    const currentEmail = String(user.email || '').trim().toLowerCase();
+
+    if (trimmedEmail !== currentEmail) {
+      if (!payload.currentPassword) {
+        const error: any = new Error('Current password is required to change your email address.');
+        error.status = 400;
         throw error;
       }
-      user.email = trimmedEmail;
+      const passwordMatches = await bcrypt.compare(String(payload.currentPassword), user.password || '');
+      if (!passwordMatches) {
+        const error: any = new Error('Current password is incorrect.');
+        error.status = 401;
+        throw error;
+      }
+
+      if (trimmedEmail) {
+        // Check if email already exists for another active account
+        const existingUser = await User.findOne({
+          email: trimmedEmail,
+          _id: { $ne: userId },
+          isDeleted: false,
+        });
+        if (existingUser) {
+          const error: any = new Error('This email address is already registered to another account.');
+          error.status = 409;
+          throw error;
+        }
+        user.email = trimmedEmail;
+      } else if (user.phone) {
+        user.email = undefined;
+      } else {
+        const error: any = new Error('Cannot remove email when no phone number is linked to your account.');
+        error.status = 400;
+        throw error;
+      }
     }
   }
 
@@ -236,6 +259,7 @@ const updateMeService = async (userId: string, payload: any) => {
   if (payload.address !== undefined) user.address = String(payload.address).trim();
 
   await user.save();
+  user.password = undefined as any;
   await ensureMembership(user);
   return user;
 };
@@ -262,6 +286,7 @@ const adminUpdateUserService = async (userId: string, payload: any) => {
 
   if (payload.password !== undefined && String(payload.password).trim()) {
     user.password = String(payload.password).trim();
+    user.tokenVersion = Number((user as any).tokenVersion ?? 0) + 1;
   }
 
   if (payload.pickArea !== undefined) {
@@ -359,11 +384,15 @@ const updateStaffUserService = async (id: string, payload: any) => {
   }
   if (payload.password !== undefined && String(payload.password).trim()) {
     user.password = String(payload.password).trim();
+    user.tokenVersion = Number((user as any).tokenVersion ?? 0) + 1;
   }
   if (payload.role !== undefined) {
     const validRole = ['super_admin', 'superadmin', 'admin', 'manager', 'restaurant_manager'].includes(payload.role)
       ? payload.role
       : user.role;
+    if (validRole !== user.role) {
+      user.tokenVersion = Number((user as any).tokenVersion ?? 0) + 1;
+    }
     user.role = validRole;
   }
   if (payload.permissions !== undefined && Array.isArray(payload.permissions)) {

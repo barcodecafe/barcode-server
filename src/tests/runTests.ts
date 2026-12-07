@@ -8,6 +8,7 @@ import { runner } from './testRunner';
 import { runOrderPricingTests } from './order.pricing.test';
 import { runCouponRollbackTests } from './coupon.rollback.test';
 import { runAuthSecurityTests } from './auth.security.test';
+import { runMarketingTests } from './marketing.test';
 
 console.log('\n======================================================');
 console.log('🧪 BARCODE CAFE SERVER — AUTOMATED INTEGRATION TEST SUITE');
@@ -19,6 +20,7 @@ try {
   runOrderPricingTests();
   runCouponRollbackTests();
   runAuthSecurityTests();
+  runMarketingTests();
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);
   const { total, passed, failed } = runner.getSummary();

@@ -31,6 +31,8 @@ import { FeedbackRoutes } from './app/modules/feedback/feedback.routes';
 import { AddonRoutes } from './app/modules/addon/addon.routes';
 import { CategoryRoutes } from './app/modules/category/category.routes';
 import { NotificationRoutes } from './app/modules/notification/notification.routes';
+import { MarketingRoutes } from './app/modules/marketing/marketing.routes';
+import { MarketingController } from './app/modules/marketing/marketing.controller';
 import { SwaggerRoutes } from './app/docs/swagger.routes';
 import globalErrorHandler from './app/middlewares/globalErrorHandler';
 
@@ -54,11 +56,12 @@ app.use(
 );
 
 // ✅ Security: CORS
-const allowedOrigins: (string | RegExp)[] = [
+export const allowedOrigins: (string | RegExp)[] = [
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:3000',
   'https://www.barcoderestaurantgroup.com',
+  'https://barcoderestaurantgroup.com',
 ];
 // Production frontend URL(s) from env — comma-separated, e.g. CLIENT_URL=https://app.example.com,https://www.example.com
 if (config.client_url) {
@@ -91,7 +94,7 @@ app.use(cors(corsOptions));
 // untouched; anything else is assumed to be an API call missing its prefix.
 // `/health` is listed so load-balancer probes don't get rewritten into
 // `/api/health`, 404, and burn a slot in the rate limiter below.
-const PROXY_PASSTHROUGH_PREFIXES = ['/api', '/uploads', '/health', '/favicon.ico', '/api-docs'];
+const PROXY_PASSTHROUGH_PREFIXES = ['/api', '/uploads', '/health', '/favicon.ico', '/api-docs', '/sitemap.xml', '/robots.txt'];
 app.use((req: Request, _res: Response, next: NextFunction) => {
   const isRoot = req.url === '/' || req.url.startsWith('/?');
   const isPassthrough = PROXY_PASSTHROUGH_PREFIXES.some(
@@ -145,6 +148,10 @@ const PUBLIC_CATALOGUE = [
   '/api/about',
   '/api/settings',
   '/api/policies',
+  '/api/marketing/sitemap.xml',
+  '/api/marketing/robots.txt',
+  '/api/marketing/feed.xml',
+  '/api/marketing/feed.json',
 ];
 
 const isPublicCatalogueRead = (req: Request): boolean =>
@@ -195,18 +202,6 @@ const globalLimiter = rateLimit({
 });
 app.use('/api', globalLimiter);
 
-// ✅ Security: Auth Rate Limiting (stricter — only counts failed attempts)
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 50, // dev-friendly; reduce to ~10 in production
-  standardHeaders: true,
-  legacyHeaders: false,
-  skipSuccessfulRequests: true,
-  message: { success: false, message: 'Too many login attempts. Please try again after 15 minutes.' },
-});
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/register', authLimiter);
-
 // ✅ Security: the gateway's fail/cancel return URLs must stay public, but each
 // call can cost us an outbound verification request to SSLCommerz. Cap them so
 // an anonymous caller can't burn the merchant's gateway quota. A real customer
@@ -248,6 +243,85 @@ app.use(
 // ✅ Security: NoSQL Injection Prevention
 app.use(mongoSanitize());
 
+// ✅ Security: Auth, Registration & Password Reset Rate Limiting
+// Placed after body parsing + mongoSanitize so account/phone limiters can key on normalized identifiers.
+const normalizeLimiterIdentifier = (req: Request): string => {
+  const rawPhone = req.body?.phone || req.body?.mobile;
+  if (typeof rawPhone === 'string' && rawPhone.trim()) {
+    const digits = rawPhone.replace(/\D/g, '');
+    if (/^01[3-9]\d{8}$/.test(digits)) return `phone:+88${digits}`;
+    if (/^8801[3-9]\d{8}$/.test(digits)) return `phone:+${digits}`;
+    return `phone:${digits || rawPhone.trim()}`;
+  }
+  const rawEmail = req.body?.email;
+  if (typeof rawEmail === 'string' && rawEmail.trim()) {
+    return `email:${rawEmail.trim().toLowerCase()}`;
+  }
+  return `ip:${ipKeyGenerator(req.ip ?? '')}`;
+};
+
+const loginIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: { success: false, message: 'Too many login attempts. Please try again after 15 minutes.' },
+});
+
+const loginAccountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: normalizeLimiterIdentifier,
+  message: { success: false, message: 'Too many failed login attempts for this account. Please try again after 15 minutes.' },
+});
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+  message: { success: false, message: 'Too many registration attempts from this IP. Please try again later.' },
+});
+
+const otpRequestIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+  message: { success: false, message: 'Too many password reset requests. Please try again after 15 minutes.' },
+});
+
+const otpRequestPhoneLimiter = rateLimit({
+  windowMs: 2 * 60 * 1000,
+  max: 1,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+  keyGenerator: normalizeLimiterIdentifier,
+  message: { success: false, message: 'Please wait 2 minutes before requesting another OTP.' },
+});
+
+const otpResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+  message: { success: false, message: 'Too many password reset attempts. Please try again after 15 minutes.' },
+});
+
+app.use('/api/auth/login', loginIpLimiter, loginAccountLimiter);
+app.use('/api/auth/register', registerLimiter);
+app.use('/api/riders/register', registerLimiter);
+app.use('/api/auth/forgot-password/request-otp', otpRequestIpLimiter, otpRequestPhoneLimiter);
+app.use('/api/auth/forgot-password/reset', otpResetLimiter);
+
 // ─── Application Routes ─────────────────────────────────────
 app.use('/api/auth', AuthRoutes);
 app.use('/api/users/me/favorites', FavoritesRoutes); // ⚠️ /api/users এর আগে (route precedence)
@@ -273,6 +347,11 @@ app.use('/api/feedbacks', FeedbackRoutes);
 app.use('/api/addons', AddonRoutes);
 app.use('/api/categories', CategoryRoutes);
 app.use('/api/notifications', NotificationRoutes);
+app.use('/api/marketing', MarketingRoutes);
+
+// Root SEO discovery routes (convenient when API sits on primary domain)
+app.get('/sitemap.xml', MarketingController.getSitemapXml);
+app.get('/robots.txt', MarketingController.getRobotsTxt);
 
 // 📚 Interactive Swagger / OpenAPI Documentation
 app.use('/api-docs', SwaggerRoutes);

@@ -29,5 +29,15 @@ exports.updateSettingsValidationSchema = zod_1.z.object({
         maintenanceNoticeText: zod_1.z.string().optional(),
         // 🎁 Loyalty Rewards Settings
         loyaltyRedemptionEnabled: zod_1.z.boolean().optional(),
+        // 🛍️ Order Fulfillment Mode Control
+        selfPickupEnabled: zod_1.z.boolean().optional(),
+        // 📊 Digital Marketing & Analytics
+        gtmId: zod_1.z.string().trim().optional(),
+        ga4MeasurementId: zod_1.z.string().trim().optional(),
+        metaPixelId: zod_1.z.string().trim().optional(),
+        tiktokPixelId: zod_1.z.string().trim().optional(),
+        clarityProjectId: zod_1.z.string().trim().optional(),
+        googleSiteVerification: zod_1.z.string().trim().optional(),
+        facebookDomainVerification: zod_1.z.string().trim().optional(),
     }),
 });

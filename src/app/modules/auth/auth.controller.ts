@@ -1,11 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
+import { trackServerSignup } from '../marketing/marketing.capi';
 
 // POST /api/auth/register → { user, token }
 const registerController = async (req: Request, res: Response) => {
   try {
     const result = await AuthService.registerUser(req.body);
+    trackServerSignup(result?.user).catch(() => {});
     res.status(201).json({
       success: true,
       message: 'Registration successful',
@@ -47,7 +49,7 @@ const requestOtpController = async (req: Request, res: Response) => {
     const result = await AuthService.requestEmailOtp(req.body.phone);
     res.status(200).json({
       success: true,
-      message: 'OTP sent to your registered email address.',
+      message: result.message,
       data: result,
     });
   } catch (error: any) {
@@ -79,9 +81,17 @@ const getMeController = async (req: Request, res: Response) => {
   }
 };
 
-// POST /api/auth/logout — JWT stateless
-const logoutController = async (_req: Request, res: Response) => {
-  res.status(200).json({ success: true, message: 'Logged out successfully' });
+// POST /api/auth/logout — increments tokenVersion to revoke the active JWT
+const logoutController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user?._id;
+    if (userId) {
+      await AuthService.logoutUser(userId);
+    }
+    res.status(200).json({ success: true, message: 'Logged out successfully' });
+  } catch (error: any) {
+    res.status(error.status || 500).json({ success: false, message: error.message });
+  }
 };
 
 export const AuthController = {

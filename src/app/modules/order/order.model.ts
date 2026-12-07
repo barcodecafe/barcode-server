@@ -1,5 +1,6 @@
 import { Schema, model } from 'mongoose';
 import { IOrder, PAYMENT_STATUSES } from './order.interface';
+import { marketingAttributionSchema } from '../marketing/marketing.attribution';
 
 const selectedAddonSchema = new Schema(
   {
@@ -113,6 +114,10 @@ const orderSchema = new Schema<IOrder>(
     isCashSettledByAdmin: { type: Boolean, default: false },
     cashSettledAt: { type: Date, default: null },
     cashSettledBy: { type: String, default: null },
+
+    // 📊 Digital marketing attribution
+    attribution: { type: marketingAttributionSchema, default: undefined },
+    marketingEventId: { type: String, default: '' },
   },
   {
     timestamps: true,

@@ -8,10 +8,14 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.UserService = void 0;
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const mongoose_1 = require("mongoose");
+const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const user_model_1 = require("./user.model");
 const order_model_1 = require("../order/order.model");
 const membership_1 = require("../../utils/membership");
@@ -191,11 +195,11 @@ const getPublicMembershipService = (rawQuery) => __awaiter(void 0, void 0, void 
         verified: true,
     };
 });
-// self profile update — customer can update name, email, pickArea, address; phone & role are locked to loyalty ID
+// self profile update — customer can update name, email (requires current password), pickArea, address; phone & role are locked to loyalty ID
 const updateMeService = (userId, payload) => __awaiter(void 0, void 0, void 0, function* () {
     if (!(0, mongoose_1.isValidObjectId)(userId))
         return null;
-    const user = yield user_model_1.User.findOne({ _id: userId, isDeleted: false });
+    const user = yield user_model_1.User.findOne({ _id: userId, isDeleted: false }).select('+password');
     if (!user)
         return null;
     if (payload.name !== undefined && String(payload.name).trim()) {
@@ -203,19 +207,41 @@ const updateMeService = (userId, payload) => __awaiter(void 0, void 0, void 0, f
     }
     if (payload.email !== undefined) {
         const trimmedEmail = String(payload.email).trim().toLowerCase();
-        if (trimmedEmail && trimmedEmail !== user.email) {
-            // Check if email already exists for another active account
-            const existingUser = yield user_model_1.User.findOne({
-                email: trimmedEmail,
-                _id: { $ne: userId },
-                isDeleted: false,
-            });
-            if (existingUser) {
-                const error = new Error('This email address is already registered to another account.');
-                error.status = 409;
+        const currentEmail = String(user.email || '').trim().toLowerCase();
+        if (trimmedEmail !== currentEmail) {
+            if (!payload.currentPassword) {
+                const error = new Error('Current password is required to change your email address.');
+                error.status = 400;
                 throw error;
             }
-            user.email = trimmedEmail;
+            const passwordMatches = yield bcryptjs_1.default.compare(String(payload.currentPassword), user.password || '');
+            if (!passwordMatches) {
+                const error = new Error('Current password is incorrect.');
+                error.status = 401;
+                throw error;
+            }
+            if (trimmedEmail) {
+                // Check if email already exists for another active account
+                const existingUser = yield user_model_1.User.findOne({
+                    email: trimmedEmail,
+                    _id: { $ne: userId },
+                    isDeleted: false,
+                });
+                if (existingUser) {
+                    const error = new Error('This email address is already registered to another account.');
+                    error.status = 409;
+                    throw error;
+                }
+                user.email = trimmedEmail;
+            }
+            else if (user.phone) {
+                user.email = undefined;
+            }
+            else {
+                const error = new Error('Cannot remove email when no phone number is linked to your account.');
+                error.status = 400;
+                throw error;
+            }
         }
     }
     if (payload.pickArea !== undefined)
@@ -223,11 +249,13 @@ const updateMeService = (userId, payload) => __awaiter(void 0, void 0, void 0, f
     if (payload.address !== undefined)
         user.address = String(payload.address).trim();
     yield user.save();
+    user.password = undefined;
     yield (0, membership_1.ensureMembership)(user);
     return user;
 });
 // admin update user profile, email, phone, password, address, points
 const adminUpdateUserService = (userId, payload) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
     if (!(0, mongoose_1.isValidObjectId)(userId))
         return null;
     const user = yield user_model_1.User.findOne({ _id: userId, isDeleted: false });
@@ -246,6 +274,7 @@ const adminUpdateUserService = (userId, payload) => __awaiter(void 0, void 0, vo
     }
     if (payload.password !== undefined && String(payload.password).trim()) {
         user.password = String(payload.password).trim();
+        user.tokenVersion = Number((_a = user.tokenVersion) !== null && _a !== void 0 ? _a : 0) + 1;
     }
     if (payload.pickArea !== undefined) {
         user.pickArea = String(payload.pickArea).trim();
@@ -313,6 +342,7 @@ const createStaffUserService = (payload) => __awaiter(void 0, void 0, void 0, fu
     return newStaff;
 });
 const updateStaffUserService = (id, payload) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a, _b;
     if (!(0, mongoose_1.isValidObjectId)(id))
         return null;
     const user = yield user_model_1.User.findOne({ _id: id, isDeleted: false });
@@ -331,11 +361,15 @@ const updateStaffUserService = (id, payload) => __awaiter(void 0, void 0, void 0
     }
     if (payload.password !== undefined && String(payload.password).trim()) {
         user.password = String(payload.password).trim();
+        user.tokenVersion = Number((_a = user.tokenVersion) !== null && _a !== void 0 ? _a : 0) + 1;
     }
     if (payload.role !== undefined) {
         const validRole = ['super_admin', 'superadmin', 'admin', 'manager', 'restaurant_manager'].includes(payload.role)
             ? payload.role
             : user.role;
+        if (validRole !== user.role) {
+            user.tokenVersion = Number((_b = user.tokenVersion) !== null && _b !== void 0 ? _b : 0) + 1;
+        }
         user.role = validRole;
     }
     if (payload.permissions !== undefined && Array.isArray(payload.permissions)) {

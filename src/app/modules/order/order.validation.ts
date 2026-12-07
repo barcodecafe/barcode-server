@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { marketingAttributionZodSchema } from '../marketing/marketing.attribution';
 
 export const PaymentMethodEnum = z.enum([
   'cod',
@@ -24,13 +25,13 @@ export const createOrderValidationSchema = z.object({
       .array(
         z.object({
           id: z.coerce.number({ invalid_type_error: 'Item ID must be a number' }),
-          quantity: z.coerce.number().int().min(1, 'Quantity must be at least 1'),
+          quantity: z.coerce.number().int().min(1, 'Quantity must be at least 1').max(500, 'Quantity cannot exceed 500'),
           selectedSize: z.string().nullable().optional(),
           selectedAddons: z
             .array(
               z.object({
-                name: z.string(),
-                price: z.coerce.number(),
+                name: z.string().trim().min(1, 'Addon name is required'),
+                price: z.coerce.number().min(0, 'Addon price cannot be negative').optional(),
               })
             )
             .optional(),
@@ -61,6 +62,8 @@ export const createOrderValidationSchema = z.object({
     expectedPickupTime: z.string().optional(),
     pickupBranchId: z.union([z.number(), z.string()]).nullable().optional(),
     pickupBranchName: z.string().optional(),
+    attribution: marketingAttributionZodSchema,
+    marketingEventId: z.string().max(120).optional(),
   }),
 });
 

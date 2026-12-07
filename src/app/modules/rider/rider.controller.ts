@@ -108,6 +108,15 @@ const updateRiderStatusController = async (req: Request, res: Response) => {
     }
 
     const normalizedStatus = String(statusInput).trim().toLowerCase();
+    const actorRole = String((req as any).user?.role || '').toLowerCase();
+
+    // Only admins may change approval status; riders may only toggle Available / Busy
+    if (!isAdminRole(actorRole) && !['available', 'busy'].includes(normalizedStatus)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Riders can only update availability status (Available or Busy)',
+      });
+    }
 
     // 🎯 Availability এবং Admin Approval উভয় প্রকার ভ্যালিড স্ট্যাটাস এলাউ করা হলো
     const validStatuses = ['available', 'busy', 'accepted', 'approved', 'rejected', 'pending'];

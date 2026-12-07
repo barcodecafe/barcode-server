@@ -14,6 +14,7 @@ const order_service_1 = require("./order.service");
 const user_model_1 = require("../user/user.model");
 const auth_1 = require("../../middlewares/auth");
 const notification_service_1 = require("../notification/notification.service");
+const marketing_capi_1 = require("../marketing/marketing.capi");
 // 🔒 Strictly enforce ownership: User must be logged in & own the order (or be admin/assigned rider)
 const canAccess = (order, actor) => {
     var _a, _b, _c, _d;
@@ -81,6 +82,11 @@ const createOrderController = (req, res) => __awaiter(void 0, void 0, void 0, fu
             notification_service_1.NotificationService.sendNewOrderPush(order).catch((err) => {
                 console.warn('Web push dispatch error:', err);
             });
+            (0, marketing_capi_1.trackServerPurchase)(order, {
+                ip: req.ip,
+                userAgent: req.headers['user-agent'],
+                sourceUrl: req.headers.referer,
+            }).catch(() => { });
         }
         res.status(201).json({ success: true, message: 'Order placed', data: order });
     }

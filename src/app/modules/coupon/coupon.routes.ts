@@ -9,8 +9,8 @@ const adminOnly = [authMiddleware, authorize('admin')];
 // 💡 চেকআউটে কুপন যাচাই (গেস্ট ও নিবন্ধিত উভয় গ্রাহকদের জন্য)
 router.post('/validate', CouponController.validateCouponController);
 
-// 💡 কুপন রিডিম/ব্যবহার সম্পন্ন করার রাউট
-router.post('/redeem', authMiddleware, CouponController.redeemCouponController);
+// 💡 কুপন রিডিম/ব্যবহার সম্পন্ন করার রাউট (Admin / POS Staff only)
+router.post('/redeem', ...adminOnly, CouponController.redeemCouponController);
 
 // Admin Routes
 router.get('/', ...adminOnly, CouponController.getAllCouponsController);

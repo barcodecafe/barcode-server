@@ -189,7 +189,12 @@ const registerRiderService = async (
   });
 
   const token = jwt.sign(
-    { _id: String(user._id), role: user.role, email: user.email },
+    {
+      _id: String(user._id),
+      role: user.role,
+      email: user.email,
+      tokenVersion: Number((user as any).tokenVersion ?? 0),
+    },
     config.jwt.access_secret,
     { expiresIn: config.jwt.access_expires_in as any }
   );
@@ -226,6 +231,7 @@ const updateRiderProfileService = async (id: string, payload: any) => {
   if (payload.address !== undefined) rider.address = String(payload.address || '').trim();
   if (payload.password && String(payload.password).trim().length >= 6) {
     rider.password = String(payload.password).trim();
+    rider.tokenVersion = Number((rider as any).tokenVersion ?? 0) + 1;
   }
 
   await rider.save();

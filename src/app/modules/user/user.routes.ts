@@ -1,6 +1,8 @@
 import express from 'express';
 import { UserController } from './user.controller';
 import { authMiddleware, authorize } from '../../middlewares/auth';
+import validateRequest from '../../middlewares/validateRequest';
+import { updateMeValidationSchema } from '../auth/auth.validation';
 
 const router = express.Router();
 
@@ -8,7 +10,7 @@ const adminOnly = [authMiddleware, authorize('admin')];
 
 // নিজের প্রোফাইল আপডেট (যেকোনো লগইন করা ইউজার) — PATCH /api/users/me
 // ⚠️ /:id এর আগে থাকতে হবে (route ordering)
-router.patch('/me', authMiddleware, UserController.updateMeController);
+router.patch('/me', authMiddleware, validateRequest(updateMeValidationSchema), UserController.updateMeController);
 
 // 🎯 POS Scanner / Customer Search Lookup (Admin / Staff / POS) — GET /api/users/pos-lookup/:query
 // ⚠️ /:id এর আগে থাকতে হবে (route ordering)

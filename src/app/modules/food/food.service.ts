@@ -158,7 +158,7 @@ const getUnitPrice = (food: any, branchId?: number, selectedSize?: string | null
     const raw = food.branchPrices.get ? food.branchPrices.get(String(branchId)) : food.branchPrices[String(branchId)];
     adjustment = Number(raw) || 0;
   }
-  const active = basePrice + adjustment;
+  const active = Math.max(0, basePrice + adjustment);
 
   // 🕒 Check Timer/Date Validity for Discount & Offers
   const now = new Date();
@@ -176,10 +176,10 @@ const getUnitPrice = (food: any, branchId?: number, selectedSize?: string | null
   }
 
   if (food.discountType === 'flat') {
-    const amt = Number(food.discountAmount) || 0;
+    const amt = Math.max(0, Number(food.discountAmount) || 0);
     return amt > 0 ? Math.max(0, active - amt) : active;
   }
-  const pct = Number(food.discountPct) || 0;
+  const pct = Math.min(100, Math.max(0, Number(food.discountPct) || 0));
   return pct > 0 ? active * (1 - pct / 100) : active;
 };
 

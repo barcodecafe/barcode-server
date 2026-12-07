@@ -21,10 +21,10 @@ const getVapidPublicKey = (_req, res) => __awaiter(void 0, void 0, void 0, funct
 });
 const subscribe = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const { subscription, role, userId } = req.body;
+        const { subscription } = req.body;
         const actor = req.user;
-        const effectiveUserId = userId || (actor === null || actor === void 0 ? void 0 : actor._id) || (actor === null || actor === void 0 ? void 0 : actor.id) || null;
-        const effectiveRole = role || (actor === null || actor === void 0 ? void 0 : actor.role) || 'admin';
+        const effectiveUserId = (actor === null || actor === void 0 ? void 0 : actor._id) || (actor === null || actor === void 0 ? void 0 : actor.id) || null;
+        const effectiveRole = (actor === null || actor === void 0 ? void 0 : actor.role) || 'admin';
         const result = yield notification_service_1.NotificationService.subscribeUser(subscription, effectiveRole, effectiveUserId);
         res.status(200).json({
             success: true,
@@ -57,10 +57,9 @@ const unsubscribe = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
 });
 const sendTestPush = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const { role, userId } = req.body;
         const actor = req.user;
-        const effectiveUserId = userId || (actor === null || actor === void 0 ? void 0 : actor._id) || (actor === null || actor === void 0 ? void 0 : actor.id) || null;
-        const effectiveRole = role || (actor === null || actor === void 0 ? void 0 : actor.role) || 'admin';
+        const effectiveUserId = (actor === null || actor === void 0 ? void 0 : actor._id) || (actor === null || actor === void 0 ? void 0 : actor.id) || null;
+        const effectiveRole = (actor === null || actor === void 0 ? void 0 : actor.role) || 'admin';
         const result = yield notification_service_1.NotificationService.sendTestPush(effectiveRole, effectiveUserId);
         res.status(200).json({
             success: true,

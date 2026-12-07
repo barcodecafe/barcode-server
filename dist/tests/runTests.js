@@ -8,6 +8,7 @@ const testRunner_1 = require("./testRunner");
 const order_pricing_test_1 = require("./order.pricing.test");
 const coupon_rollback_test_1 = require("./coupon.rollback.test");
 const auth_security_test_1 = require("./auth.security.test");
+const marketing_test_1 = require("./marketing.test");
 console.log('\n======================================================');
 console.log('🧪 BARCODE CAFE SERVER — AUTOMATED INTEGRATION TEST SUITE');
 console.log('======================================================');
@@ -16,6 +17,7 @@ try {
     (0, order_pricing_test_1.runOrderPricingTests)();
     (0, coupon_rollback_test_1.runCouponRollbackTests)();
     (0, auth_security_test_1.runAuthSecurityTests)();
+    (0, marketing_test_1.runMarketingTests)();
     const duration = ((Date.now() - startTime) / 1000).toFixed(2);
     const { total, passed, failed } = testRunner_1.runner.getSummary();
     console.log('\n======================================================');

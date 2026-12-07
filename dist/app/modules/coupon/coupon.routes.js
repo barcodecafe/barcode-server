@@ -11,8 +11,8 @@ const router = express_1.default.Router();
 const adminOnly = [auth_1.authMiddleware, (0, auth_1.authorize)('admin')];
 // 💡 চেকআউটে কুপন যাচাই (গেস্ট ও নিবন্ধিত উভয় গ্রাহকদের জন্য)
 router.post('/validate', coupon_controller_1.CouponController.validateCouponController);
-// 💡 কুপন রিডিম/ব্যবহার সম্পন্ন করার রাউট
-router.post('/redeem', auth_1.authMiddleware, coupon_controller_1.CouponController.redeemCouponController);
+// 💡 কুপন রিডিম/ব্যবহার সম্পন্ন করার রাউট (Admin / POS Staff only)
+router.post('/redeem', ...adminOnly, coupon_controller_1.CouponController.redeemCouponController);
 // Admin Routes
 router.get('/', ...adminOnly, coupon_controller_1.CouponController.getAllCouponsController);
 router.post('/', ...adminOnly, coupon_controller_1.CouponController.createCouponController);

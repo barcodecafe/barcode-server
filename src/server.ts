@@ -4,7 +4,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
 import jwt from 'jsonwebtoken';
-import app from './app';
+import app, { allowedOrigins } from './app';
 import config from './app/config';
 import { Order } from './app/modules/order/order.model';
 import { OrderService } from './app/modules/order/order.service';
@@ -13,6 +13,7 @@ import { Feedback } from './app/modules/feedback/feedback.model';
 import { startPaymentReconciliationCron } from './app/modules/payment/paymentReconciliation.worker';
 import { startOrderAlertWorker } from './app/modules/order/orderAlert.worker';
 import { isAdminRole } from './app/middlewares/auth';
+import { User } from './app/modules/user/user.model';
 
 // ─── Vercel Serverless: Cache connection ───
 let cached = (global as any).mongoose;
@@ -116,8 +117,9 @@ const server = http.createServer(app);
 // ─── Socket.io Initialization ───
 export const io = new SocketIOServer(server, {
   cors: {
-    origin: '*',
+    origin: allowedOrigins,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+    credentials: true,
   },
 });
 
@@ -153,7 +155,7 @@ if (config.redis_url) {
 app.set('io', io);
 
 // 🔒 Socket.io Authentication Handshake Middleware
-io.use((socket, next) => {
+io.use(async (socket, next) => {
   try {
     const rawToken = socket.handshake.auth?.token || socket.handshake.headers?.authorization;
     if (rawToken) {
@@ -164,8 +166,25 @@ io.use((socket, next) => {
         _id: string;
         role: string;
         email?: string;
+        tokenVersion?: number;
       };
-      socket.data.user = decoded;
+      if (decoded?._id) {
+        const dbUser = await User.findOne({ _id: decoded._id, isDeleted: { $ne: true } })
+          .select('role email tokenVersion')
+          .lean();
+        if (dbUser && Number(dbUser.tokenVersion ?? 0) === Number(decoded.tokenVersion ?? 0)) {
+          socket.data.user = {
+            _id: String(dbUser._id),
+            role: dbUser.role,
+            email: dbUser.email,
+            tokenVersion: Number(dbUser.tokenVersion ?? 0),
+          };
+        } else {
+          socket.data.user = null;
+        }
+      } else {
+        socket.data.user = null;
+      }
     } else {
       socket.data.user = null;
     }
@@ -192,14 +211,28 @@ io.on('connection', (socket) => {
     socket.join(`user:${userId}`);
   }
 
-  socket.on('join_order_room', (orderId: string) => {
-    if (orderId && typeof orderId === 'string') {
-      socket.join(`order:${orderId}`);
+  socket.on('join_order_room', async (orderId: string) => {
+    if (!orderId || typeof orderId !== 'string' || !userId) return;
+    try {
+      if (isAdminRole(role)) {
+        socket.join(`order:${orderId}`);
+        return;
+      }
+      const order = await Order.findById(orderId).select('user.id riderId').lean();
+      if (!order) return;
+      const isOwner = String((order as any).user?.id || '') === userId;
+      const isAssignedRider = role === 'rider' && String((order as any).riderId || '') === userId;
+      if (isOwner || isAssignedRider) {
+        socket.join(`order:${orderId}`);
+      }
+    } catch {
+      // ignore invalid orderId
     }
   });
 
-  // 🔔 0. ক্লায়েন্ট/এডমিন কানেক্ট হলে ইনস্ট্যান্ট পেন্ডিং কাউন্ট রিকোয়েস্ট হ্যান্ডলার
+  // 🔔 0. Instant pending count request handler upon client/admin connection
   socket.on('get_pending_count', async () => {
+    if (!isAdminRole(role)) return;
     try {
       const pendingCount = await OrderService.getPendingCountService();
       socket.emit('pending_count_updated', { 
@@ -212,8 +245,11 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 🛒 1. নতুন অর্ডার প্লেস হলে (Targeted & Broadcast)
+  // 🛒 1. (Targeted & Broadcast — authenticated owner or admin only)
   socket.on('create_order', async (newOrder) => {
+    if (!userId) return;
+    const ownerId = String(newOrder?.user?.id || '');
+    if (!isAdminRole(role) && ownerId !== userId) return;
     const isOnlineUnpaid = (newOrder?.paymentMethod || 'cod') !== 'cod' && newOrder?.paymentStatus !== 'Paid';
     const isAwaiting = newOrder?.status === 'Awaiting Payment';
 
@@ -240,8 +276,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 🚴 2. রাইডার অ্যাসাইন
+  // 🚴 2. (Admin only)
   socket.on('rider_order_assigned', (data) => {
+    if (!isAdminRole(role)) return;
     io.to('admins').emit('rider_order_assigned', data);
     io.to('admins').emit('order_assigned', data);
     if (data?.riderId) {
@@ -254,6 +291,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('order_assigned', (data) => {
+    if (!isAdminRole(role)) return;
     io.to('admins').emit('order_assigned', data);
     if (data?.riderId) {
       io.to(`rider:${data.riderId}`).emit('order_assigned', data);
@@ -263,8 +301,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 🔄 3. অর্ডারের স্ট্যাটাস চেঞ্জ
+  // 🔄 3.  (Admin or Rider only)
   socket.on('order_status_updated', async (data) => {
+    if (!isAdminRole(role) && role !== 'rider') return;
     io.to('admins').emit('order_status_updated', data);
     if (data?.order?.riderId) {
       io.to(`rider:${data.order.riderId}`).emit('order_status_updated', data);
@@ -288,8 +327,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 📝 4. ডাটা আপডেট
+  // 📝 4. (Admin or Rider only)
   socket.on('order_updated', (data) => {
+    if (!isAdminRole(role) && role !== 'rider') return;
     io.to('admins').emit('order_updated', data);
     if (data?.riderId) {
       io.to(`rider:${data.riderId}`).emit('order_updated', data);
@@ -302,8 +342,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 🚴 5. রাইডার অর্ডারের স্ট্যাটাস আপডেট ব্রডকাস্ট
+  // 🚴 5. (Admin or Rider only)
   socket.on('rider_order_updated', (data) => {
+    if (!isAdminRole(role) && role !== 'rider') return;
     io.to('admins').emit('rider_order_updated', data);
     if (data?.riderId) {
       io.to(`rider:${data.riderId}`).emit('rider_order_updated', data);
@@ -313,24 +354,36 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 💬 6. চ্যাট মেসেজ (Only to order room and admins)
-  socket.on('send_message', (data) => {
-    io.to('admins').emit('new_chat_message', data);
-    if (data?.orderId) {
+  // 💬 6. (Authenticated participants only — order owner, assigned rider, or admin)
+  socket.on('send_message', async (data) => {
+    if (!userId || !data?.orderId || typeof data.orderId !== 'string') return;
+    try {
+      if (!isAdminRole(role)) {
+        const order = await Order.findById(data.orderId).select('user.id riderId').lean();
+        if (!order) return;
+        const isOwner = String((order as any).user?.id || '') === userId;
+        const isAssignedRider = role === 'rider' && String((order as any).riderId || '') === userId;
+        if (!isOwner && !isAssignedRider) return;
+      }
+      io.to('admins').emit('new_chat_message', data);
       io.to(`order:${data.orderId}`).emit('new_chat_message', data);
+    } catch {
+      // ignore invalid orderId
     }
   });
 
-  // 💰 7. রাইডার ক্যাশ সেটেলমেন্ট সাবমিট
+  // 💰 7. (Admin or Rider only)
   socket.on('rider_cash_submitted', (data) => {
+    if (!isAdminRole(role) && role !== 'rider') return;
     io.to('admins').emit('rider_cash_submitted', data);
     if (data?.riderId) {
       io.to(`rider:${data.riderId}`).emit('order_updated', data);
     }
   });
 
-  // 💰 8. এডমিন ক্যাশ সেটেলমেন্ট কনফার্ম
+  // 💰 8. (Admin only)
   socket.on('rider_cash_settled', (data) => {
+    if (!isAdminRole(role)) return;
     io.to('admins').emit('rider_cash_settled', data);
     if (data?.riderId) {
       io.to(`rider:${data.riderId}`).emit('rider_cash_settled', data);

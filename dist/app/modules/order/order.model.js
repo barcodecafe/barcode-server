@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.Order = void 0;
 const mongoose_1 = require("mongoose");
 const order_interface_1 = require("./order.interface");
+const marketing_attribution_1 = require("../marketing/marketing.attribution");
 const selectedAddonSchema = new mongoose_1.Schema({
     name: { type: String, required: true },
     price: { type: Number, required: true, default: 0 },
@@ -101,6 +102,9 @@ const orderSchema = new mongoose_1.Schema({
     isCashSettledByAdmin: { type: Boolean, default: false },
     cashSettledAt: { type: Date, default: null },
     cashSettledBy: { type: String, default: null },
+    // 📊 Digital marketing attribution
+    attribution: { type: marketing_attribution_1.marketingAttributionSchema, default: undefined },
+    marketingEventId: { type: String, default: '' },
 }, {
     timestamps: true,
     toJSON: {

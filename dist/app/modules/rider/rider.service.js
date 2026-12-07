@@ -133,6 +133,7 @@ const createRiderManualService = (payload) => __awaiter(void 0, void 0, void 0, 
 });
 // Dedicated rider signup: creates a rider account (pending approval) + an application record
 const registerRiderService = (payload, photoFilename, licenseFilename) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
     const email = String(payload.email || '').trim().toLowerCase();
     const phone = normalizeBdPhone(payload.phone);
     const query = [];
@@ -173,7 +174,12 @@ const registerRiderService = (payload, photoFilename, licenseFilename) => __awai
         licenseUrl: licenseFilename,
         status: 'pending',
     });
-    const token = jsonwebtoken_1.default.sign({ _id: String(user._id), role: user.role, email: user.email }, config_1.default.jwt.access_secret, { expiresIn: config_1.default.jwt.access_expires_in });
+    const token = jsonwebtoken_1.default.sign({
+        _id: String(user._id),
+        role: user.role,
+        email: user.email,
+        tokenVersion: Number((_a = user.tokenVersion) !== null && _a !== void 0 ? _a : 0),
+    }, config_1.default.jwt.access_secret, { expiresIn: config_1.default.jwt.access_expires_in });
     return { user, token };
 });
 const getRiderByIdService = (id) => __awaiter(void 0, void 0, void 0, function* () {
@@ -184,6 +190,7 @@ const getRiderByIdService = (id) => __awaiter(void 0, void 0, void 0, function* 
 });
 // 🎯 Update full rider profile (type, commission rate, agency, phone, vehicle, password)
 const updateRiderProfileService = (id, payload) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
     if (!(0, mongoose_1.isValidObjectId)(id))
         return null;
     const rider = yield user_model_1.User.findOne({ _id: id, role: 'rider', isDeleted: { $ne: true } });
@@ -212,6 +219,7 @@ const updateRiderProfileService = (id, payload) => __awaiter(void 0, void 0, voi
         rider.address = String(payload.address || '').trim();
     if (payload.password && String(payload.password).trim().length >= 6) {
         rider.password = String(payload.password).trim();
+        rider.tokenVersion = Number((_a = rider.tokenVersion) !== null && _a !== void 0 ? _a : 0) + 1;
     }
     yield rider.save();
     return toRiderShape(rider);

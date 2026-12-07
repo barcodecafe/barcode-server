@@ -1,8 +1,18 @@
 // src/tests/auth.security.test.ts
-// Automated Tests: RBAC Roles, Phone Normalization, Security Helpers
+// Automated Tests: RBAC Roles, Phone Normalization, Validation Schemas & Security Helpers
 
 import { describe, it, expect } from './testRunner';
-import { ADMIN_ROLES, isAdminRole } from '../app/middlewares/auth';
+import { isAdminRole } from '../app/middlewares/auth';
+import {
+  registerValidationSchema,
+  resetPasswordOtpValidationSchema,
+  updateMeValidationSchema,
+} from '../app/modules/auth/auth.validation';
+import {
+  assertSmtpConfigured,
+  getBdPhoneVariants,
+  isSmtpConfigured,
+} from '../app/modules/auth/auth.service';
 
 export const runAuthSecurityTests = () => {
   describe('Authentication, RBAC & Security Layer', () => {
@@ -40,6 +50,104 @@ export const runAuthSecurityTests = () => {
       const escaped = sanitizeRegex(dangerousInput);
 
       expect(escaped).toBe('Burger \\(Special\\) \\[New\\] \\+ Cheese\\?');
+    });
+
+    it('enforces strong passwords and strips role on signup validation', () => {
+      const weakResult = registerValidationSchema.safeParse({
+        body: { name: 'Test', phone: '01712345678', password: 'password' },
+      });
+      expect(weakResult.success).toBe(false);
+
+      const validResult = registerValidationSchema.safeParse({
+        body: {
+          name: 'Test User',
+          phone: '01712345678',
+          password: 'Password123',
+          role: 'super_admin',
+        },
+      });
+      expect(validResult.success).toBe(true);
+      if (validResult.success) {
+        expect('role' in validResult.data.body).toBe(false);
+      }
+    });
+
+    it('enforces 6-digit numeric OTP and strong password on password reset', () => {
+      const badOtp = resetPasswordOtpValidationSchema.safeParse({
+        body: { phone: '01712345678', otp: '12ab56', newPassword: 'Password123' },
+      });
+      expect(badOtp.success).toBe(false);
+
+      const weakPass = resetPasswordOtpValidationSchema.safeParse({
+        body: { phone: '01712345678', otp: '123456', newPassword: 'weak' },
+      });
+      expect(weakPass.success).toBe(false);
+
+      const validReset = resetPasswordOtpValidationSchema.safeParse({
+        body: { phone: '01712345678', otp: '123456', newPassword: 'Password123' },
+      });
+      expect(validReset.success).toBe(true);
+    });
+
+    it('validates profile update payloads cleanly', () => {
+      const badEmail = updateMeValidationSchema.safeParse({
+        body: { email: 'not-an-email' },
+      });
+      expect(badEmail.success).toBe(false);
+
+      const validProfile = updateMeValidationSchema.safeParse({
+        body: { name: 'Alice', email: 'alice@example.com', currentPassword: 'Password123' },
+      });
+      expect(validProfile.success).toBe(true);
+    });
+
+    it('generates all equivalent BD phone variants for OTP and login lookups', () => {
+      const variants = getBdPhoneVariants('01712345678');
+      expect(variants.includes('01712345678')).toBe(true);
+      expect(variants.includes('+8801712345678')).toBe(true);
+      expect(variants.includes('8801712345678')).toBe(true);
+
+      const plusVariants = getBdPhoneVariants('+8801712345678');
+      expect(plusVariants.includes('01712345678')).toBe(true);
+      expect(plusVariants.includes('8801712345678')).toBe(true);
+    });
+
+    it('detects SMTP configuration status and fails gracefully with 503 when unconfigured', () => {
+      const prevHost = process.env.SMTP_HOST;
+      const prevUser = process.env.SMTP_USER;
+      const prevPass = process.env.SMTP_PASS;
+
+      try {
+        process.env.SMTP_HOST = '';
+        process.env.SMTP_USER = '';
+        process.env.SMTP_PASS = '';
+        expect(isSmtpConfigured()).toBe(false);
+
+        let caught: any = null;
+        try {
+          assertSmtpConfigured();
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught !== null).toBe(true);
+        expect(caught.status).toBe(503);
+
+        process.env.SMTP_USER = 'mailer@example.com';
+        process.env.SMTP_PASS = 'app-password';
+        expect(isSmtpConfigured()).toBe(true);
+
+        process.env.SMTP_USER = '';
+        process.env.SMTP_PASS = '';
+        process.env.SMTP_HOST = 'smtp.example.com';
+        expect(isSmtpConfigured()).toBe(true);
+      } finally {
+        if (prevHost === undefined) delete process.env.SMTP_HOST;
+        else process.env.SMTP_HOST = prevHost;
+        if (prevUser === undefined) delete process.env.SMTP_USER;
+        else process.env.SMTP_USER = prevUser;
+        if (prevPass === undefined) delete process.env.SMTP_PASS;
+        else process.env.SMTP_PASS = prevPass;
+      }
     });
   });
 };

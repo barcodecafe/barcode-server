@@ -7,11 +7,13 @@ exports.UserRoutes = void 0;
 const express_1 = __importDefault(require("express"));
 const user_controller_1 = require("./user.controller");
 const auth_1 = require("../../middlewares/auth");
+const validateRequest_1 = __importDefault(require("../../middlewares/validateRequest"));
+const auth_validation_1 = require("../auth/auth.validation");
 const router = express_1.default.Router();
 const adminOnly = [auth_1.authMiddleware, (0, auth_1.authorize)('admin')];
 // নিজের প্রোফাইল আপডেট (যেকোনো লগইন করা ইউজার) — PATCH /api/users/me
 // ⚠️ /:id এর আগে থাকতে হবে (route ordering)
-router.patch('/me', auth_1.authMiddleware, user_controller_1.UserController.updateMeController);
+router.patch('/me', auth_1.authMiddleware, (0, validateRequest_1.default)(auth_validation_1.updateMeValidationSchema), user_controller_1.UserController.updateMeController);
 // 🎯 POS Scanner / Customer Search Lookup (Admin / Staff / POS) — GET /api/users/pos-lookup/:query
 // ⚠️ /:id এর আগে থাকতে হবে (route ordering)
 router.get('/pos-lookup/:query', ...adminOnly, user_controller_1.UserController.posLookupController);

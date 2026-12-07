@@ -13,10 +13,10 @@ const getVapidPublicKey = async (_req: Request, res: Response) => {
 
 const subscribe = async (req: Request, res: Response) => {
   try {
-    const { subscription, role, userId } = req.body;
+    const { subscription } = req.body;
     const actor = (req as any).user;
-    const effectiveUserId = userId || actor?._id || actor?.id || null;
-    const effectiveRole = role || actor?.role || 'admin';
+    const effectiveUserId = actor?._id || actor?.id || null;
+    const effectiveRole = actor?.role || 'admin';
 
     const result = await NotificationService.subscribeUser(
       subscription,
@@ -55,10 +55,9 @@ const unsubscribe = async (req: Request, res: Response) => {
 
 const sendTestPush = async (req: Request, res: Response) => {
   try {
-    const { role, userId } = req.body;
     const actor = (req as any).user;
-    const effectiveUserId = userId || actor?._id || actor?.id || null;
-    const effectiveRole = role || actor?.role || 'admin';
+    const effectiveUserId = actor?._id || actor?.id || null;
+    const effectiveRole = actor?.role || 'admin';
 
     const result = await NotificationService.sendTestPush(effectiveRole, effectiveUserId);
     res.status(200).json({

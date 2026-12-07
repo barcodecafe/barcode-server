@@ -105,6 +105,7 @@ const getRiderByIdController = (req, res) => __awaiter(void 0, void 0, void 0, f
 });
 // ⚡ FIXED: updateRiderStatusController (Supports Admin Force Accept/Reject)
 const updateRiderStatusController = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
     try {
         if (!isSelfOrAdmin(req)) {
             return res
@@ -116,6 +117,14 @@ const updateRiderStatusController = (req, res) => __awaiter(void 0, void 0, void
             return res.status(400).json({ success: false, message: 'Status field is required' });
         }
         const normalizedStatus = String(statusInput).trim().toLowerCase();
+        const actorRole = String(((_a = req.user) === null || _a === void 0 ? void 0 : _a.role) || '').toLowerCase();
+        // Only admins may change approval status; riders may only toggle Available / Busy
+        if (!(0, auth_1.isAdminRole)(actorRole) && !['available', 'busy'].includes(normalizedStatus)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Riders can only update availability status (Available or Busy)',
+            });
+        }
         // 🎯 Availability এবং Admin Approval উভয় প্রকার ভ্যালিড স্ট্যাটাস এলাউ করা হলো
         const validStatuses = ['available', 'busy', 'accepted', 'approved', 'rejected', 'pending'];
         if (!validStatuses.includes(normalizedStatus)) {

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Request, Response } from 'express';
 import { SettingsService } from './settings.service';
+import { isSuperAdminRole } from '../../middlewares/auth';
 
 const getSettingsController = async (_req: Request, res: Response) => {
   try {
@@ -13,6 +14,18 @@ const getSettingsController = async (_req: Request, res: Response) => {
 
 const updateSettingsController = async (req: Request, res: Response) => {
   try {
+    const actor = (req as any).user;
+    if (req.body?.selfPickupEnabled !== undefined) {
+      const current = await SettingsService.getSettingsService();
+      const isChanging = Boolean(req.body.selfPickupEnabled) !== Boolean(current.selfPickupEnabled);
+      if (isChanging && !isSuperAdminRole(actor?.role)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only Super Admin can enable or disable Self-Pickup mode.',
+        });
+      }
+    }
+
     const settings = await SettingsService.updateSettingsService(req.body);
     
     // ⚡ Broadcast real-time update to all connected customers and admin tabs
@@ -30,7 +43,10 @@ const updateSettingsController = async (req: Request, res: Response) => {
 
 const resetSettingsController = async (req: Request, res: Response) => {
   try {
-    const settings = await SettingsService.resetSettingsService();
+    const actor = (req as any).user;
+    const settings = await SettingsService.resetSettingsService({
+      preserveSelfPickup: !isSuperAdminRole(actor?.role),
+    });
 
     // ⚡ Broadcast real-time update to all connected customers and admin tabs
     const io = req.app.get('io');

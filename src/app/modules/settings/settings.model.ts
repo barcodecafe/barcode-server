@@ -31,6 +31,18 @@ export interface ISettings {
 
   // 🎁 Loyalty Rewards Settings
   loyaltyRedemptionEnabled: boolean;
+
+  // 🛍️ Order Fulfillment Mode Control (Home Delivery is always default)
+  selfPickupEnabled: boolean;
+
+  // 📊 Digital Marketing & Analytics (Public client-side IDs & verification tags only)
+  gtmId: string;
+  ga4MeasurementId: string;
+  metaPixelId: string;
+  tiktokPixelId: string;
+  clarityProjectId: string;
+  googleSiteVerification: string;
+  facebookDomainVerification: string;
 }
 
 export const DEFAULT_SETTINGS: ISettings = {
@@ -65,6 +77,18 @@ export const DEFAULT_SETTINGS: ISettings = {
 
   // 🎁 Loyalty Rewards Settings Defaults
   loyaltyRedemptionEnabled: false,
+
+  // 🛍️ Order Fulfillment Mode Defaults (Home Delivery is default; Self-Pickup off by default)
+  selfPickupEnabled: false,
+
+  // 📊 Digital Marketing & Analytics Defaults
+  gtmId: '',
+  ga4MeasurementId: '',
+  metaPixelId: '',
+  tiktokPixelId: '',
+  clarityProjectId: '',
+  googleSiteVerification: '',
+  facebookDomainVerification: '',
 };
 
 const settingsSchema = new Schema<ISettings>(
@@ -111,6 +135,18 @@ const settingsSchema = new Schema<ISettings>(
 
     // 🎁 Loyalty Rewards Settings
     loyaltyRedemptionEnabled: { type: Boolean, default: false },
+
+    // 🛍️ Order Fulfillment Mode Control
+    selfPickupEnabled: { type: Boolean, default: false },
+
+    // 📊 Digital Marketing & Analytics
+    gtmId: { type: String, default: '' },
+    ga4MeasurementId: { type: String, default: '' },
+    metaPixelId: { type: String, default: '' },
+    tiktokPixelId: { type: String, default: '' },
+    clarityProjectId: { type: String, default: '' },
+    googleSiteVerification: { type: String, default: '' },
+    facebookDomainVerification: { type: String, default: '' },
   },
   {
     timestamps: true,

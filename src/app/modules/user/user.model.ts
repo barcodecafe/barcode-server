@@ -2,6 +2,7 @@ import { Schema, model } from 'mongoose';
 import bcrypt from 'bcryptjs';
 import config from '../../config';
 import { IUser } from './user.interface';
+import { marketingAttributionSchema } from '../marketing/marketing.attribution';
 
 const userSchema = new Schema<IUser>(
   {
@@ -76,9 +77,15 @@ const userSchema = new Schema<IUser>(
     membershipQr: { type: String, default: '' },
 
     // 🔑 🔑 🔑 Password Reset / OTP Field 🔑 🔑 🔑
-    resetOtp: { type: String, default: null },
-    resetOtpExpires: { type: Date, default: null },
-    resetOtpAttempts: { type: Number, default: 0 },
+    resetOtp: { type: String, default: null, select: false },
+    resetOtpExpires: { type: Date, default: null, select: false },
+    resetOtpAttempts: { type: Number, default: 0, select: false },
+    resetOtpLastSentAt: { type: Date, default: null, select: false },
+
+    // 🔒 Incremented on password reset/change or logout to revoke old JWTs
+    tokenVersion: { type: Number, default: 0 },
+
+    attribution: { type: marketingAttributionSchema, default: undefined },
 
     isDeleted: { type: Boolean, default: false },
   },
@@ -95,6 +102,8 @@ const userSchema = new Schema<IUser>(
         delete ret.resetOtp;        // Security: API রেসপন্সে যেন OTP না দেখায়
         delete ret.resetOtpExpires; // Security: API রেসপন্সে যেন Expire time না দেখায়
         delete ret.resetOtpAttempts;
+        delete ret.resetOtpLastSentAt;
+        delete ret.tokenVersion;
         if (ret.role !== 'rider' && ret.riderApprovalStatus === 'none') {
           delete ret.vehicle;
           delete ret.riderStatus;

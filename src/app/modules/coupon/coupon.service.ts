@@ -3,6 +3,7 @@ import { isValidObjectId } from 'mongoose';
 import QRCode from 'qrcode';
 import { Coupon } from './coupon.model';
 import { ICoupon } from './coupon.interface';
+import { getBdPhoneVariants } from '../auth/auth.service';
 
 // ── ID / QR helpers ────────────────────────────────────────────────────────
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -174,10 +175,15 @@ const validateCouponService = async (code: string, subtotal: number, customerPho
 
   // প্রতিটি কাস্টমার নিজ ফোন নম্বর দিয়ে ১ বারই নিতে পারবে (usedByPhones Check)
   if (customerPhone) {
-    const cleanInputPhone = customerPhone.replace(/[^\d]/g, '');
-    const alreadyUsed = match.usedByPhones?.some(
-      (phone: string) => phone.replace(/[^\d]/g, '') === cleanInputPhone
-    );
+    const inputVariants = new Set(getBdPhoneVariants(customerPhone));
+    const cleanInputDigits = customerPhone.replace(/[^\d]/g, '');
+    const alreadyUsed = match.usedByPhones?.some((phone: string) => {
+      const variants = getBdPhoneVariants(phone);
+      return (
+        variants.some((v) => inputVariants.has(v)) ||
+        (cleanInputDigits && phone.replace(/[^\d]/g, '') === cleanInputDigits)
+      );
+    });
 
     if (alreadyUsed) {
       const err: any = new Error('You have already used this coupon code once with your phone number.');
@@ -195,13 +201,47 @@ const validateCouponService = async (code: string, subtotal: number, customerPho
   return match;
 };
 
+// 🔒 Atomically validate and claim a coupon in one DB operation to prevent race-condition reuse
+const claimCouponUsageService = async (code: string, subtotal: number, customerPhone?: string) => {
+  const match = await validateCouponService(code, subtotal, customerPhone);
+  const phoneVariants = customerPhone ? getBdPhoneVariants(customerPhone) : [];
+  const canonicalPhone = phoneVariants[0] || (customerPhone || '').trim();
+
+  const filter: any = {
+    _id: match._id,
+    isActive: true,
+    minSpend: { $lte: subtotal },
+    ...(match.isOneTime ? { isUsed: { $ne: true } } : {}),
+    ...(phoneVariants.length > 0 ? { usedByPhones: { $nin: phoneVariants } } : {}),
+  };
+
+  const update: any = {
+    $set: { isUsed: true },
+    ...(canonicalPhone ? { $addToSet: { usedByPhones: canonicalPhone } } : {}),
+  };
+
+  const claimed = await Coupon.findOneAndUpdate(filter, update, { new: true });
+  if (!claimed) {
+    const err: any = new Error(
+      match.isOneTime
+        ? 'This coupon has already been used and is no longer valid.'
+        : 'You have already used this coupon code once with your phone number.'
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  return claimed;
+};
+
 // 💡 কুপন রিডিম সম্পন্ন করার সার্ভিস
 const markCouponAsUsedService = async (codeOrId: string, customerPhone?: string) => {
   const cleaned = extractCodeFromInput(codeOrId);
   const updateQuery: any = { isUsed: true };
 
   if (customerPhone && customerPhone.trim()) {
-    updateQuery.$addToSet = { usedByPhones: customerPhone.trim() };
+    const variants = getBdPhoneVariants(customerPhone);
+    updateQuery.$addToSet = { usedByPhones: variants[0] || customerPhone.trim() };
   }
 
   return Coupon.findOneAndUpdate(
@@ -218,7 +258,8 @@ const rollbackCouponUsageService = async (codeOrId: string, customerPhone?: stri
   const updateQuery: any = { isUsed: false };
 
   if (customerPhone && customerPhone.trim()) {
-    updateQuery.$pull = { usedByPhones: customerPhone.trim() };
+    const variants = getBdPhoneVariants(customerPhone);
+    updateQuery.$pull = { usedByPhones: { $in: variants.length > 0 ? variants : [customerPhone.trim()] } };
   }
 
   return Coupon.findOneAndUpdate(
@@ -233,6 +274,7 @@ export const CouponService = {
   createCouponService,
   deleteCouponService,
   validateCouponService,
+  claimCouponUsageService,
   markCouponAsUsedService,
   rollbackCouponUsageService,
 };

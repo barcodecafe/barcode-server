@@ -105,4 +105,24 @@ export default {
       process.env.VAPID_PRIVATE_KEY || '_Fldrvo_OnijFNQiOKqWR2zl2M2ZEbUSL5UDYFBNyJc',
     mailto: process.env.VAPID_MAILTO || 'mailto:admin@barcodecafe.com',
   },
+
+  // Email OTP (Nodemailer SMTP — defaults to Gmail service when SMTP_HOST is unset)
+  smtp: {
+    host: (process.env.SMTP_HOST || '').trim(),
+    port: Number(process.env.SMTP_PORT || 0) || 587,
+    secure: process.env.SMTP_SECURE === 'true',
+    user: (process.env.SMTP_USER || '').trim(),
+    pass: process.env.SMTP_PASS || '',
+    from: (process.env.SMTP_FROM || '').trim(),
+  },
+
+  // Digital Marketing & Server-Side Conversion APIs (optional — safely skipped when unset)
+  marketing: {
+    meta_pixel_id: process.env.META_PIXEL_ID || '',
+    meta_capi_access_token: process.env.META_CAPI_ACCESS_TOKEN || '',
+    meta_test_event_code: process.env.META_TEST_EVENT_CODE || '',
+    ga4_measurement_id: process.env.GA4_MEASUREMENT_ID || '',
+    ga4_api_secret: process.env.GA4_API_SECRET || '',
+    webhook_url: process.env.MARKETING_WEBHOOK_URL || '',
+  },
 };

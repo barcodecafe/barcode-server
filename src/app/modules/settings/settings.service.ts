@@ -29,9 +29,13 @@ const updateSettingsService = async (payload: Partial<typeof DEFAULT_SETTINGS>) 
   return doc;
 };
 
-const resetSettingsService = async () => {
+const resetSettingsService = async (opts?: { preserveSelfPickup?: boolean }) => {
   const doc = await getSettingsService();
+  const prevSelfPickup = Boolean(doc.selfPickupEnabled);
   Object.assign(doc, DEFAULT_SETTINGS);
+  if (opts?.preserveSelfPickup) {
+    doc.selfPickupEnabled = prevSelfPickup;
+  }
   await doc.save();
   return doc;
 };

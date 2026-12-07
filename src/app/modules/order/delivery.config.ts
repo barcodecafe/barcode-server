@@ -39,10 +39,10 @@ export const chargeFromBranch = (branch: any, area?: string): number => {
 // region-এ area মিললে ওটা, নাহলে region default, একদম না থাকলে global fallback।
 // region = Region doc (deliveryZones, defaultDeliveryCharge)।
 export const chargeFromRegion = (region: any, area?: string): number => {
-  const key = (area || '').toString().trim();
+  const key = (area || '').toString().trim().toLowerCase();
   const zones = region?.deliveryZones;
   if (key && Array.isArray(zones)) {
-    const z = zones.find((x: any) => String(x.name).trim() === key);
+    const z = zones.find((x: any) => String(x?.name || '').trim().toLowerCase() === key);
     if (z && z.charge !== undefined && z.charge !== null) {
       return Number(z.charge);
     }
@@ -52,4 +52,43 @@ export const chargeFromRegion = (region: any, area?: string): number => {
     return Number(region.defaultDeliveryCharge);
   }
   return getDeliveryCharge(area);
+};
+
+/**
+ * Validates that a region supports home delivery (has at least one deliveryZone)
+ * and that the requested deliveryArea exists in that region's deliveryZones.
+ */
+export const assertDeliverableRegion = (region: any, deliveryArea?: string): void => {
+  if (!region) {
+    const err: any = new Error('Selected region is not available.');
+    err.status = 400;
+    throw err;
+  }
+
+  const zones = Array.isArray(region.deliveryZones) ? region.deliveryZones : [];
+  if (zones.length === 0) {
+    const err: any = new Error(
+      `Home delivery is not currently available in ${region.name || 'this region'}.`,
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const cleanArea = String(deliveryArea || '').trim().toLowerCase();
+  if (!cleanArea) {
+    const err: any = new Error('Please select a delivery area.');
+    err.status = 400;
+    throw err;
+  }
+
+  const matched = zones.some(
+    (z: any) => String(z?.name || '').trim().toLowerCase() === cleanArea,
+  );
+  if (!matched) {
+    const err: any = new Error(
+      `Home delivery is not available in "${String(deliveryArea).trim()}" for ${region.name || 'this region'}.`,
+    );
+    err.status = 400;
+    throw err;
+  }
 };

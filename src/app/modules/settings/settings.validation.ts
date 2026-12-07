@@ -30,5 +30,17 @@ export const updateSettingsValidationSchema = z.object({
 
     // 🎁 Loyalty Rewards Settings
     loyaltyRedemptionEnabled: z.boolean().optional(),
+
+    // 🛍️ Order Fulfillment Mode Control
+    selfPickupEnabled: z.boolean().optional(),
+
+    // 📊 Digital Marketing & Analytics
+    gtmId: z.string().trim().optional(),
+    ga4MeasurementId: z.string().trim().optional(),
+    metaPixelId: z.string().trim().optional(),
+    tiktokPixelId: z.string().trim().optional(),
+    clarityProjectId: z.string().trim().optional(),
+    googleSiteVerification: z.string().trim().optional(),
+    facebookDomainVerification: z.string().trim().optional(),
   }),
 });

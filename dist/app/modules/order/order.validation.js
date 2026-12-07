@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.addMessageValidationSchema = exports.updateStatusValidationSchema = exports.createOrderValidationSchema = exports.OrderStatusEnum = exports.PaymentMethodEnum = void 0;
 const zod_1 = require("zod");
+const marketing_attribution_1 = require("../marketing/marketing.attribution");
 exports.PaymentMethodEnum = zod_1.z.enum([
     'cod',
     'sslcommerz',
@@ -23,12 +24,12 @@ exports.createOrderValidationSchema = zod_1.z.object({
         items: zod_1.z
             .array(zod_1.z.object({
             id: zod_1.z.coerce.number({ invalid_type_error: 'Item ID must be a number' }),
-            quantity: zod_1.z.coerce.number().int().min(1, 'Quantity must be at least 1'),
+            quantity: zod_1.z.coerce.number().int().min(1, 'Quantity must be at least 1').max(500, 'Quantity cannot exceed 500'),
             selectedSize: zod_1.z.string().nullable().optional(),
             selectedAddons: zod_1.z
                 .array(zod_1.z.object({
-                name: zod_1.z.string(),
-                price: zod_1.z.coerce.number(),
+                name: zod_1.z.string().trim().min(1, 'Addon name is required'),
+                price: zod_1.z.coerce.number().min(0, 'Addon price cannot be negative').optional(),
             }))
                 .optional(),
             // 🎯 অফার ও অরিজিনাল প্রাইস ফিল্ডগুলো ভ্যালিডেশনে অপশনাল হিসেবে যুক্ত করা হলো
@@ -53,6 +54,8 @@ exports.createOrderValidationSchema = zod_1.z.object({
         expectedPickupTime: zod_1.z.string().optional(),
         pickupBranchId: zod_1.z.union([zod_1.z.number(), zod_1.z.string()]).nullable().optional(),
         pickupBranchName: zod_1.z.string().optional(),
+        attribution: marketing_attribution_1.marketingAttributionZodSchema,
+        marketingEventId: zod_1.z.string().max(120).optional(),
     }),
 });
 exports.updateStatusValidationSchema = zod_1.z.object({

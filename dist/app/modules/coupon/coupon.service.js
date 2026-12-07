@@ -17,6 +17,7 @@ exports.CouponService = void 0;
 const mongoose_1 = require("mongoose");
 const qrcode_1 = __importDefault(require("qrcode"));
 const coupon_model_1 = require("./coupon.model");
+const auth_service_1 = require("../auth/auth.service");
 // ── ID / QR helpers ────────────────────────────────────────────────────────
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const randToken = (len) => {
@@ -169,8 +170,13 @@ const validateCouponService = (code, subtotal, customerPhone) => __awaiter(void 
     }
     // প্রতিটি কাস্টমার নিজ ফোন নম্বর দিয়ে ১ বারই নিতে পারবে (usedByPhones Check)
     if (customerPhone) {
-        const cleanInputPhone = customerPhone.replace(/[^\d]/g, '');
-        const alreadyUsed = (_a = match.usedByPhones) === null || _a === void 0 ? void 0 : _a.some((phone) => phone.replace(/[^\d]/g, '') === cleanInputPhone);
+        const inputVariants = new Set((0, auth_service_1.getBdPhoneVariants)(customerPhone));
+        const cleanInputDigits = customerPhone.replace(/[^\d]/g, '');
+        const alreadyUsed = (_a = match.usedByPhones) === null || _a === void 0 ? void 0 : _a.some((phone) => {
+            const variants = (0, auth_service_1.getBdPhoneVariants)(phone);
+            return (variants.some((v) => inputVariants.has(v)) ||
+                (cleanInputDigits && phone.replace(/[^\d]/g, '') === cleanInputDigits));
+        });
         if (alreadyUsed) {
             const err = new Error('You have already used this coupon code once with your phone number.');
             err.status = 400;
@@ -184,12 +190,30 @@ const validateCouponService = (code, subtotal, customerPhone) => __awaiter(void 
     }
     return match;
 });
+// 🔒 Atomically validate and claim a coupon in one DB operation to prevent race-condition reuse
+const claimCouponUsageService = (code, subtotal, customerPhone) => __awaiter(void 0, void 0, void 0, function* () {
+    const match = yield validateCouponService(code, subtotal, customerPhone);
+    const phoneVariants = customerPhone ? (0, auth_service_1.getBdPhoneVariants)(customerPhone) : [];
+    const canonicalPhone = phoneVariants[0] || (customerPhone || '').trim();
+    const filter = Object.assign(Object.assign({ _id: match._id, isActive: true, minSpend: { $lte: subtotal } }, (match.isOneTime ? { isUsed: { $ne: true } } : {})), (phoneVariants.length > 0 ? { usedByPhones: { $nin: phoneVariants } } : {}));
+    const update = Object.assign({ $set: { isUsed: true } }, (canonicalPhone ? { $addToSet: { usedByPhones: canonicalPhone } } : {}));
+    const claimed = yield coupon_model_1.Coupon.findOneAndUpdate(filter, update, { new: true });
+    if (!claimed) {
+        const err = new Error(match.isOneTime
+            ? 'This coupon has already been used and is no longer valid.'
+            : 'You have already used this coupon code once with your phone number.');
+        err.status = 400;
+        throw err;
+    }
+    return claimed;
+});
 // 💡 কুপন রিডিম সম্পন্ন করার সার্ভিস
 const markCouponAsUsedService = (codeOrId, customerPhone) => __awaiter(void 0, void 0, void 0, function* () {
     const cleaned = extractCodeFromInput(codeOrId);
     const updateQuery = { isUsed: true };
     if (customerPhone && customerPhone.trim()) {
-        updateQuery.$addToSet = { usedByPhones: customerPhone.trim() };
+        const variants = (0, auth_service_1.getBdPhoneVariants)(customerPhone);
+        updateQuery.$addToSet = { usedByPhones: variants[0] || customerPhone.trim() };
     }
     return coupon_model_1.Coupon.findOneAndUpdate({ $or: [{ code: cleaned }, { couponId: cleaned }] }, updateQuery, { new: true });
 });
@@ -200,7 +224,8 @@ const rollbackCouponUsageService = (codeOrId, customerPhone) => __awaiter(void 0
     const cleaned = extractCodeFromInput(codeOrId);
     const updateQuery = { isUsed: false };
     if (customerPhone && customerPhone.trim()) {
-        updateQuery.$pull = { usedByPhones: customerPhone.trim() };
+        const variants = (0, auth_service_1.getBdPhoneVariants)(customerPhone);
+        updateQuery.$pull = { usedByPhones: { $in: variants.length > 0 ? variants : [customerPhone.trim()] } };
     }
     return coupon_model_1.Coupon.findOneAndUpdate({ $or: [{ code: cleaned }, { couponId: cleaned }] }, updateQuery, { new: true });
 });
@@ -209,6 +234,7 @@ exports.CouponService = {
     createCouponService,
     deleteCouponService,
     validateCouponService,
+    claimCouponUsageService,
     markCouponAsUsedService,
     rollbackCouponUsageService,
 };

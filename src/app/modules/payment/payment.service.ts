@@ -7,6 +7,7 @@ import { CouponService } from '../coupon/coupon.service';
 import { AWAITING_PAYMENT } from '../order/order.interface';
 import { restockOrderItems } from '../order/order.service';
 import { SslcommerzService, isDemoMode } from './sslcommerz.service';
+import { trackServerPurchase } from '../marketing/marketing.capi';
 
 // 🔒 demo mode (free payments) production-এ চলতে দেওয়া যাবে না (QA §2.2)
 const isProdDemo = () => config.node_env === 'production' && isDemoMode();
@@ -104,6 +105,10 @@ const markOrderPaid = async (
     } catch (sErr) {
       console.error('Socket emit on paid order failed:', sErr);
     }
+  }
+
+  if (updated) {
+    trackServerPurchase(updated).catch(() => {});
   }
 
   return updated;

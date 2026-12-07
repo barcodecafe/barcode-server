@@ -8,10 +8,15 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.OrderService = exports.restockOrderItems = void 0;
+exports.OrderService = exports.restockOrderItems = exports.resolveVerifiedAddons = void 0;
 /* eslint-disable @typescript-eslint/no-explicit-any */
+const crypto_1 = __importDefault(require("crypto"));
 const mongoose_1 = require("mongoose");
+const marketing_attribution_1 = require("../marketing/marketing.attribution");
 const order_model_1 = require("./order.model");
 const food_model_1 = require("../food/food.model");
 const user_model_1 = require("../user/user.model");
@@ -25,6 +30,46 @@ const delivery_config_1 = require("./delivery.config");
 const settlement_config_1 = require("./settlement.config");
 const order_interface_1 = require("./order.interface");
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+/**
+ * Resolve client-selected add-ons exclusively against the Food document's stored add-on catalog.
+ * Client-supplied prices are ignored so negative or zeroed add-on prices cannot tamper with totals.
+ */
+const resolveVerifiedAddons = (foodName, foodAddons, rawSelectedAddons) => {
+    if (!Array.isArray(rawSelectedAddons) || rawSelectedAddons.length === 0) {
+        return { addons: [], addonsTotal: 0 };
+    }
+    const catalog = Array.isArray(foodAddons) ? foodAddons : [];
+    const addonByName = new Map();
+    for (const item of catalog) {
+        const key = String((item === null || item === void 0 ? void 0 : item.name) || "").trim().toLowerCase();
+        if (key && !addonByName.has(key)) {
+            addonByName.set(key, item);
+        }
+    }
+    const seen = new Set();
+    const verified = [];
+    let addonsTotal = 0;
+    for (const rawAddon of rawSelectedAddons) {
+        const rawName = String((rawAddon === null || rawAddon === void 0 ? void 0 : rawAddon.name) || "").trim();
+        if (!rawName)
+            continue;
+        const key = rawName.toLowerCase();
+        if (seen.has(key))
+            continue;
+        const matched = addonByName.get(key);
+        if (!matched) {
+            const err = new Error(`Selected add-on "${rawName}" is not available for "${foodName}".`);
+            err.status = 400;
+            throw err;
+        }
+        seen.add(key);
+        const verifiedPrice = Math.max(0, round2(Number(matched.price) || 0));
+        addonsTotal = round2(addonsTotal + verifiedPrice);
+        verified.push(Object.assign(Object.assign({ name: String(matched.name || rawName).trim(), price: verifiedPrice }, (matched.group ? { group: String(matched.group) } : {})), (matched.image ? { image: String(matched.image) } : {})));
+    }
+    return { addons: verified, addonsTotal };
+};
+exports.resolveVerifiedAddons = resolveVerifiedAddons;
 // ── Projection for order LIST endpoints ────────────────────────────────────
 const LIST_PROJECTION = "-chatHistory -items.image";
 // ── `id` normalisation for .lean() reads ───────────────────────────────────
@@ -122,7 +167,13 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
         err.status = 401;
         throw err;
     }
+    const siteSettings = yield settings_model_1.Settings.findOne({}).lean();
     const isPickupOrder = payload.orderType === "pickup";
+    if (isPickupOrder && !(siteSettings === null || siteSettings === void 0 ? void 0 : siteSettings.selfPickupEnabled)) {
+        const err = new Error("Self-Pickup is currently disabled. Please place a Home Delivery order.");
+        err.status = 400;
+        throw err;
+    }
     const regionId = Number(payload.regionId);
     let region = null;
     if (!isPickupOrder) {
@@ -155,12 +206,17 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
     const deliveryArea = ((_f = (_e = payload.deliveryArea) !== null && _e !== void 0 ? _e : user.pickArea) !== null && _f !== void 0 ? _f : "")
         .toString()
         .trim();
+    if (!isPickupOrder) {
+        (0, delivery_config_1.assertDeliverableRegion)(region, deliveryArea);
+    }
     const foodIds = payload.items
         .map((raw) => Number(raw.id))
         .filter((id) => Number.isFinite(id));
     const foodDocs = yield food_model_1.Food.find({ id: { $in: foodIds } });
     const foodById = new Map(foodDocs.map((f) => [f.id, f]));
     const reservedStocks = [];
+    let claimedCouponCode = "";
+    let deductedPoints = 0;
     try {
         const lineItems = [];
         let subtotal = 0;
@@ -238,12 +294,11 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
             else if (foodOfferType === "bogo_1g2") {
                 paidQty = Math.ceil(qty / 3);
             }
-            // 🎯 এড-অনস প্রাইস হিসাব করা হলো
-            const addonsTotal = Array.isArray(raw.selectedAddons)
-                ? raw.selectedAddons.reduce((sum, a) => sum + (Number(a === null || a === void 0 ? void 0 : a.price) || 0), 0)
-                : 0;
-            const effectiveUnitPrice = round2(unitPrice + addonsTotal);
-            const effectiveOriginalPrice = round2(foodOriginalPrice + addonsTotal);
+            // 🎯 এড-অনস প্রাইস সার্ভার-সাইড ডাটাবেস থেকে ভেরিফাই করা হলো (client price উপেক্ষা)
+            const { addons: verifiedAddons, addonsTotal } = (0, exports.resolveVerifiedAddons)(food.name, food.addons, raw.selectedAddons);
+            unitPrice = Math.max(0, round2(unitPrice));
+            const effectiveUnitPrice = Math.max(0, round2(unitPrice + addonsTotal));
+            const effectiveOriginalPrice = Math.max(effectiveUnitPrice, round2(foodOriginalPrice + addonsTotal));
             subtotal += effectiveUnitPrice * paidQty;
             const hasDiscount = computedDiscountAmount > 0 || (foodOfferType && foodOfferType !== "none");
             lineItems.push({
@@ -254,42 +309,39 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
                 quantity: qty,
                 image: food.image,
                 selectedSize: raw.selectedSize || null,
-                selectedAddons: Array.isArray(raw.selectedAddons) ? raw.selectedAddons : [],
+                selectedAddons: verifiedAddons,
                 offerType: foodOfferType && foodOfferType !== "none" ? foodOfferType : null,
-                promoCode: raw.promoCode || food.promoCode || null,
+                promoCode: food.promoCode || null,
                 originalPrice: effectiveOriginalPrice,
                 discountPct: hasDiscount
-                    ? Number(raw.discountPct) ||
-                        Number(food.discountPct) ||
+                    ? Number(food.discountPct) ||
                         (computedDiscountAmount > 0 && foodOriginalPrice > 0
                             ? round2((computedDiscountAmount / foodOriginalPrice) * 100)
                             : 0)
                     : 0,
                 discountAmount: hasDiscount
-                    ? computedDiscountAmount ||
-                        Number(raw.discountAmount) ||
-                        Number(food.discountAmount) ||
-                        0
+                    ? computedDiscountAmount || Number(food.discountAmount) || 0
                     : 0,
-                discountType: food.discountType || raw.discountType || null,
+                discountType: food.discountType || null,
                 discountDescription: hasDiscount
                     ? food.discountDescription || "SPECIAL DISCOUNT"
                     : null,
             });
         }
-        subtotal = round2(subtotal);
+        subtotal = Math.max(0, round2(subtotal));
         let discount = 0;
         let couponCode = "";
         if (payload.couponCode && payload.couponCode.trim()) {
-            const coupon = yield coupon_service_1.CouponService.validateCouponService(payload.couponCode, subtotal, deliveryPhone);
+            const coupon = yield coupon_service_1.CouponService.claimCouponUsageService(payload.couponCode, subtotal, deliveryPhone);
             discount =
                 coupon.discountType === "flat"
-                    ? round2(Math.min(Number(coupon.discountAmount) || 0, subtotal))
-                    : round2((subtotal * coupon.discountPct) / 100);
+                    ? round2(Math.min(Math.max(0, Number(coupon.discountAmount) || 0), subtotal))
+                    : round2((subtotal * Math.min(100, Math.max(0, Number(coupon.discountPct) || 0))) / 100);
+            discount = Math.min(subtotal, Math.max(0, discount));
             couponCode = coupon.code;
+            claimedCouponCode = coupon.code;
         }
         // 🚚 Evaluate Settings (Free Delivery Campaign & Loyalty Redemption)
-        const siteSettings = yield settings_model_1.Settings.findOne({}).lean();
         let pointsRedeemed = 0;
         const isRedemptionEnabled = Boolean(siteSettings === null || siteSettings === void 0 ? void 0 : siteSettings.loyaltyRedemptionEnabled);
         const requestedPts = Math.max(0, Math.floor(Number(payload.pointsToRedeem) || 0));
@@ -297,6 +349,15 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
             const available = Math.max(0, Math.floor(Number(user.points) || 0));
             const maxByBill = Math.max(0, Math.floor(subtotal - discount));
             pointsRedeemed = Math.min(requestedPts, available, maxByBill);
+            if (pointsRedeemed > 0) {
+                const deductedUser = yield user_model_1.User.findOneAndUpdate({ _id: user._id, points: { $gte: pointsRedeemed } }, { $inc: { points: -pointsRedeemed } }, { new: true });
+                if (!deductedUser) {
+                    const err = new Error("Insufficient loyalty points balance.");
+                    err.status = 400;
+                    throw err;
+                }
+                deductedPoints = pointsRedeemed;
+            }
         }
         // 🚚 Evaluate Free Delivery Campaign (Mandatory Min Order + Scope Check)
         let isFreeDelivery = false;
@@ -346,9 +407,9 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
             }
         }
         const isPickup = payload.orderType === "pickup";
-        const standardDeliveryCharge = isPickup ? 0 : round2((0, delivery_config_1.chargeFromRegion)(region, deliveryArea));
+        const standardDeliveryCharge = isPickup ? 0 : Math.max(0, round2((0, delivery_config_1.chargeFromRegion)(region, deliveryArea)));
         const deliveryCharge = (isFreeDelivery || isPickup) ? 0 : standardDeliveryCharge;
-        const total = round2(subtotal - discount - pointsRedeemed + deliveryCharge);
+        const total = Math.max(0, round2(subtotal - discount - pointsRedeemed + deliveryCharge));
         const isOnlinePayment = (payload.paymentMethod || "cod") !== "cod";
         const initialMessage = {
             sender: "admin",
@@ -389,20 +450,10 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
             paymentStatus: "Pending",
             transactionId: "",
             chatHistory: [initialMessage],
+            attribution: (0, marketing_attribution_1.sanitizeAttribution)(payload.attribution),
+            marketingEventId: (typeof payload.marketingEventId === "string" && payload.marketingEventId.trim()) ||
+                `ord_${crypto_1.default.randomUUID()}`,
         });
-        if (order && couponCode) {
-            try {
-                yield coupon_service_1.CouponService.markCouponAsUsedService(couponCode, deliveryPhone);
-            }
-            catch (err) {
-                console.error("Failed to mark coupon as used:", err);
-            }
-        }
-        if (pointsRedeemed > 0) {
-            yield user_model_1.User.findByIdAndUpdate(user._id, {
-                $inc: { points: -pointsRedeemed },
-            });
-        }
         const profileFill = {};
         if (!String(user.phone || "").trim() && deliveryPhone)
             profileFill.phone = deliveryPhone;
@@ -416,9 +467,15 @@ const createOrderService = (userId, payload) => __awaiter(void 0, void 0, void 0
         return order;
     }
     catch (err) {
-        // 🔄 Rollback any reserved stock if order fails to create
+        // 🔄 Rollback reserved stock, claimed coupon, and deducted loyalty points if order creation fails
         for (const res of reservedStocks) {
             yield food_model_1.Food.updateOne({ id: res.id, stock: { $ne: null } }, { $inc: { stock: res.qty }, $set: { isAvailable: true } }).catch(() => { });
+        }
+        if (claimedCouponCode) {
+            yield coupon_service_1.CouponService.rollbackCouponUsageService(claimedCouponCode, deliveryPhone).catch(() => { });
+        }
+        if (deductedPoints > 0) {
+            yield user_model_1.User.updateOne({ _id: user._id }, { $inc: { points: deductedPoints } }).catch(() => { });
         }
         throw err;
     }

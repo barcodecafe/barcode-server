@@ -1,3 +1,5 @@
+import type { IMarketingAttribution } from '../marketing/marketing.attribution';
+
 export type OrderStatus =
   | 'Awaiting Payment'
   | 'Placed'
@@ -130,6 +132,10 @@ export interface IOrder {
   isCashSettledByAdmin?: boolean; // admin confirms they received it
   cashSettledAt?: Date | null;
   cashSettledBy?: string | null; // admin user id
+
+  // 📊 Digital marketing attribution & server/browser deduplication ID
+  attribution?: IMarketingAttribution;
+  marketingEventId?: string;
 
   createdAt?: Date;
   updatedAt?: Date;
