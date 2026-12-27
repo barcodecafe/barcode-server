@@ -219,6 +219,29 @@ const getOrderByIdController = async (req: Request, res: Response) => {
   }
 };
 
+const emitOrderSocketEvents = (req: Request, order: any, statusOverride?: string) => {
+  const io = req.app.get('io');
+  if (!io || !order) return;
+
+  const orderId = String(order.id || order._id || req.params.id || '');
+  const status = statusOverride || order.status;
+  const payload = { orderId, status, order };
+
+  io.to('admins').emit('order_status_updated', payload);
+  io.to('admins').emit('order_updated', order);
+  io.to(`order:${orderId}`).emit('order_status_updated', payload);
+  io.to(`order:${orderId}`).emit('order_updated', order);
+
+  if (order.riderId) {
+    io.to(`rider:${order.riderId}`).emit('order_status_updated', payload);
+    io.to(`rider:${order.riderId}`).emit('rider_order_updated', order);
+  }
+  if (order.user?.id) {
+    io.to(`user:${order.user.id}`).emit('order_status_updated', payload);
+    io.to(`user:${order.user.id}`).emit('order_updated', order);
+  }
+};
+
 // PATCH /api/orders/:id/status — Admin/Rider
 const updateStatusController = async (req: Request, res: Response) => {
   try {
@@ -262,32 +285,22 @@ const updateStatusController = async (req: Request, res: Response) => {
     else if (lowerStatus === 'rejected') rawStatus = 'Rejected';
     else if (lowerStatus === 'placed') rawStatus = 'Placed';
 
-    // req.body থেকে riderAcceptStatus এক্সট্র্যাক্ট করে সার্ভিসে ৩ নম্বর প্যারামিটার হিসেবে পাস করা হলো
+    // req.body থেকে riderAcceptStatus ও rejectionReason এক্সট্র্যাক্ট করে সার্ভিসে পাস করা হলো
     const riderAcceptStatus = req.body.riderAcceptStatus || null;
+    const rejectionReason =
+      typeof req.body.rejectionReason === 'string' ? req.body.rejectionReason.trim() : '';
 
     const order = await OrderService.updateOrderStatusService(
-      req.params.id, 
-      rawStatus, 
-      riderAcceptStatus
+      req.params.id,
+      rawStatus,
+      riderAcceptStatus,
+      {
+        rejectionReason,
+        actorId: String(actor?._id || ''),
+      }
     );
 
-    // ⚡ Socket Notification: Status Changed (Scoped to Rooms)
-    const io = req.app.get('io');
-    if (io) {
-      const payload = { orderId: req.params.id, status: rawStatus, order };
-      io.to('admins').emit('order_status_updated', payload);
-      io.to('admins').emit('order_updated', order);
-      io.to(`order:${req.params.id}`).emit('order_status_updated', payload);
-      io.to(`order:${req.params.id}`).emit('order_updated', order);
-      if (order.riderId) {
-        io.to(`rider:${order.riderId}`).emit('order_status_updated', payload);
-        io.to(`rider:${order.riderId}`).emit('rider_order_updated', order);
-      }
-      if (order.user?.id) {
-        io.to(`user:${order.user.id}`).emit('order_status_updated', payload);
-        io.to(`user:${order.user.id}`).emit('order_updated', order);
-      }
-    }
+    emitOrderSocketEvents(req, order, rawStatus);
 
     res.status(200).json({ success: true, message: 'Status updated', data: order });
   } catch (error: any) {
@@ -535,6 +548,62 @@ const getOrderMessagesController = async (req: Request, res: Response) => {
   }
 };
 
+// POST /api/orders/:id/reopen — Super Admin Override
+const reopenOrderController = async (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).user;
+    const order = await OrderService.reopenRejectedOrderService(
+      req.params.id,
+      {
+        targetStatus: req.body.targetStatus || 'Delivered',
+        reason: req.body.reason,
+      },
+      {
+        _id: String(actor?._id || ''),
+        email: actor?.email,
+        name: actor?.name,
+      }
+    );
+
+    emitOrderSocketEvents(req, order, order.status);
+    res.status(200).json({
+      success: true,
+      message: `Order reopened and updated to ${order.status}`,
+      data: order,
+    });
+  } catch (error: any) {
+    res.status(error.status || 500).json({ success: false, message: error.message });
+  }
+};
+
+// POST /api/orders/:id/mark-refunded — Super Admin Manual Refund Recording
+const markOrderRefundedController = async (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).user;
+    const order = await OrderService.markOrderRefundedService(
+      req.params.id,
+      {
+        refundReference: req.body.refundReference,
+        refundNote: req.body.refundNote,
+      },
+      {
+        _id: String(actor?._id || ''),
+        email: actor?.email,
+        name: actor?.name,
+      }
+    );
+
+    emitOrderSocketEvents(req, order, order.status);
+    res.status(200).json({
+      success: true,
+      message: 'Order marked as Refunded',
+      data: order,
+    });
+  } catch (error: any) {
+    res.status(error.status || 500).json({ success: false, message: error.message });
+  }
+};
+
 export const OrderController = {
   submitDailyCashController,
   confirmCashSettlementController,
@@ -544,6 +613,8 @@ export const OrderController = {
   getOrderByIdController,
   getOrderMessagesController,
   updateStatusController,
+  reopenOrderController,
+  markOrderRefundedController,
   addMessageController,
   assignRiderController,
   acceptRiderController,

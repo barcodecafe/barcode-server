@@ -42,6 +42,21 @@ const chatMessageSchema = new Schema(
   { _id: false }
 );
 
+const overrideEntrySchema = new Schema(
+  {
+    action: { type: String, enum: ['reopen', 'refund'], required: true },
+    fromStatus: { type: String, required: true },
+    toStatus: { type: String, required: true },
+    reason: { type: String, required: true },
+    reference: { type: String, default: '' },
+    adminId: { type: String, required: true },
+    adminEmail: { type: String, default: '' },
+    adminName: { type: String, default: '' },
+    timestamp: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const orderSchema = new Schema<IOrder>(
   {
     user: {
@@ -72,6 +87,7 @@ const orderSchema = new Schema<IOrder>(
         'Ready to Pick',
         'Out for Delivery',
         'Delivered',
+        'Cancelled',
         'Rejected',
         'REJECTED'
       ], 
@@ -118,6 +134,16 @@ const orderSchema = new Schema<IOrder>(
     // 📊 Digital marketing attribution
     attribution: { type: marketingAttributionSchema, default: undefined },
     marketingEventId: { type: String, default: '' },
+
+    // 🛡️ Rejection & Super Admin Override / Manual Refund Audit Trail
+    rejectionReason: { type: String, default: '' },
+    rejectedAt: { type: Date, default: null },
+    rejectedBy: { type: String, default: null },
+    refundReference: { type: String, default: '' },
+    refundNote: { type: String, default: '' },
+    refundedAt: { type: Date, default: null },
+    refundedBy: { type: String, default: null },
+    overrideHistory: { type: [overrideEntrySchema], default: [] },
   },
   {
     timestamps: true,

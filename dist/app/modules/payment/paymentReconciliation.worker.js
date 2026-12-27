@@ -12,6 +12,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.startPaymentReconciliationCron = exports.runPaymentReconciliation = void 0;
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const order_model_1 = require("../order/order.model");
+const order_interface_1 = require("../order/order.interface");
 const user_model_1 = require("../user/user.model");
 const coupon_service_1 = require("../coupon/coupon.service");
 const payment_service_1 = require("./payment.service");
@@ -39,7 +40,7 @@ const runPaymentReconciliation = () => __awaiter(void 0, void 0, void 0, functio
             transactionId: { $exists: true, $ne: '' },
             createdAt: { $lt: tenMinutesAgo },
         })
-            .select('_id transactionId createdAt user paymentStatus total items pointsRedeemed couponCode')
+            .select('_id status transactionId createdAt user paymentStatus total items pointsRedeemed couponCode')
             .limit(50)
             .lean();
         if (!candidateOrders.length) {
@@ -62,7 +63,7 @@ const runPaymentReconciliation = () => __awaiter(void 0, void 0, void 0, functio
                 const orderDate = new Date(order.createdAt || 0);
                 if (orderDate < twoHoursAgo && recheckResult.paymentStatus === 'Pending') {
                     const expiredOrder = yield order_model_1.Order.findOneAndUpdate({ _id: order._id, paymentStatus: 'Pending' }, {
-                        $set: { paymentStatus: 'Failed' },
+                        $set: Object.assign({ paymentStatus: 'Failed' }, (order.status === order_interface_1.AWAITING_PAYMENT ? { status: 'Cancelled' } : {})),
                         $push: {
                             chatHistory: {
                                 sender: 'admin',

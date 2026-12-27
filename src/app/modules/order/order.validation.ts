@@ -70,6 +70,30 @@ export const createOrderValidationSchema = z.object({
 export const updateStatusValidationSchema = z.object({
   body: z.object({
     status: OrderStatusEnum,
+    riderAcceptStatus: z.string().optional(),
+    rejectionReason: z.string().trim().max(500).optional(),
+  }),
+});
+
+export const reopenOrderValidationSchema = z.object({
+  body: z.object({
+    targetStatus: z.enum(['Accepted', 'Delivered']).default('Delivered'),
+    reason: z
+      .string()
+      .trim()
+      .min(5, 'Please provide a clear reason (minimum 5 characters)')
+      .max(500, 'Reason cannot exceed 500 characters'),
+  }),
+});
+
+export const markOrderRefundedValidationSchema = z.object({
+  body: z.object({
+    refundReference: z
+      .string()
+      .trim()
+      .min(2, 'Refund reference or Transaction ID is required')
+      .max(150, 'Refund reference cannot exceed 150 characters'),
+    refundNote: z.string().trim().max(500).optional(),
   }),
 });
 
@@ -83,4 +107,6 @@ export const addMessageValidationSchema = z.object({
 // Infer Types for use in Controllers / Services
 export type CreateOrderInput = z.infer<typeof createOrderValidationSchema>['body'];
 export type UpdateStatusInput = z.infer<typeof updateStatusValidationSchema>['body'];
+export type ReopenOrderInput = z.infer<typeof reopenOrderValidationSchema>['body'];
+export type MarkOrderRefundedInput = z.infer<typeof markOrderRefundedValidationSchema>['body'];
 export type AddMessageInput = z.infer<typeof addMessageValidationSchema>['body'];

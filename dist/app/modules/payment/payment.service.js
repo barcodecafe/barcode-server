@@ -54,6 +54,7 @@ const user_model_1 = require("../user/user.model");
 const coupon_service_1 = require("../coupon/coupon.service");
 const order_interface_1 = require("../order/order.interface");
 const order_service_1 = require("../order/order.service");
+const auth_1 = require("../../middlewares/auth");
 const sslcommerz_service_1 = require("./sslcommerz.service");
 const marketing_capi_1 = require("../marketing/marketing.capi");
 // 🔒 demo mode (free payments) production-এ চলতে দেওয়া যাবে না (QA §2.2)
@@ -70,9 +71,9 @@ const findOrderByTranId = (tranId) => __awaiter(void 0, void 0, void 0, function
 // দুটোই পাস করে **দুটো "Payment received" মেসেজ** বসাত, আর পুরো ডকুমেন্ট save করায়
 // এর মাঝে হওয়া rider-assign/chat লেখা মুছে যেতে পারত। এখন একটাই শর্তসাপেক্ষ আপডেট।
 const markOrderPaid = (order, tranId, meta) => __awaiter(void 0, void 0, void 0, function* () {
-    // অনলাইন অর্ডার এতক্ষণ 'Awaiting Payment'-এ ধরে রাখা ছিল — আসল অর্ডার নয়।
+    // অনলাইন অর্ডার এতক্ষণ 'Awaiting Payment' (বা অসম্পূর্ণ পেমেন্টে 'Cancelled')-এ ধরে রাখা ছিল — আসল অর্ডার নয়।
     // টাকা নিশ্চিত হলো, তাই এখনই সেটা সত্যিকারের অর্ডার হয়ে অ্যাডমিনের কিউতে ঢোকে।
-    const isHeld = order.status === order_interface_1.AWAITING_PAYMENT;
+    const isHeld = order.status === order_interface_1.AWAITING_PAYMENT || order.status === 'Cancelled';
     const setFields = Object.assign({ paymentStatus: 'Paid', transactionId: tranId }, (isHeld ? { status: 'Placed' } : {}));
     if (meta === null || meta === void 0 ? void 0 : meta.cardType)
         setFields.cardType = meta.cardType;
@@ -160,14 +161,29 @@ const initPaymentService = (orderId, actor, callbackBase) => __awaiter(void 0, v
         e.status = 404;
         throw e;
     }
-    // ownership — owner বা admin
-    if (actor.role !== 'admin' && order.user.id !== actor._id) {
+    // ownership — owner বা admin/super_admin
+    if (!(0, auth_1.isAdminRole)(actor.role) && order.user.id !== actor._id) {
         const e = new Error('You are not allowed to pay for this order');
         e.status = 403;
         throw e;
     }
     if (order.paymentStatus === 'Paid') {
         const e = new Error('This order is already paid.');
+        e.status = 400;
+        throw e;
+    }
+    if (order.paymentStatus === 'Refunded') {
+        const e = new Error('This order has already been refunded.');
+        e.status = 400;
+        throw e;
+    }
+    if (order.status === 'Rejected') {
+        const e = new Error('This order was rejected and cannot be paid.');
+        e.status = 400;
+        throw e;
+    }
+    if (order.paymentStatus === 'Failed' || order.paymentStatus === 'Cancelled' || order.status === 'Cancelled') {
+        const e = new Error('This payment session was cancelled or expired and any stock, coupons, or points were restored. Please place a new order.');
         e.status = 400;
         throw e;
     }
@@ -441,7 +457,7 @@ const getPaymentStatusService = (orderId, actor) => __awaiter(void 0, void 0, vo
     const order = yield order_model_1.Order.findById(orderId);
     if (!order)
         return null;
-    if (actor.role !== 'admin' && order.user.id !== actor._id) {
+    if (!(0, auth_1.isAdminRole)(actor.role) && order.user.id !== actor._id) {
         const e = new Error('Not allowed');
         e.status = 403;
         throw e;

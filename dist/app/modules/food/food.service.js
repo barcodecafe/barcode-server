@@ -88,7 +88,7 @@ const getPopularFoodsService = (...args_1) => __awaiter(void 0, [...args_1], voi
     const [rawFoods, sales] = yield Promise.all([
         food_model_1.Food.find({}).lean(),
         order_model_1.Order.aggregate([
-            { $match: { status: { $nin: ['Rejected', 'Awaiting Payment'] } } },
+            { $match: { status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] } } },
             { $unwind: '$items' },
             { $group: { _id: '$items.id', sold: { $sum: '$items.quantity' } } },
         ]),

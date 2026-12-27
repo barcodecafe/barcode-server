@@ -24,6 +24,10 @@ router.get('/pending-count', auth_1.authMiddleware, (0, auth_1.authorize)('admin
 router.get('/:id', auth_1.authMiddleware, order_controller_1.OrderController.getOrderByIdController);
 // ৫. স্ট্যাটাস আপডেট
 router.patch('/:id/status', auth_1.authMiddleware, (0, auth_1.authorize)('admin', 'super_admin', 'rider'), (0, validateRequest_1.default)(order_validation_1.updateStatusValidationSchema), order_controller_1.OrderController.updateStatusController);
+// ৫.১ Super Admin Override: Rejected অর্ডার পুনরায় সচল / Delivered করা
+router.post('/:id/reopen', auth_1.authMiddleware, auth_1.authorizeSuperAdmin, (0, validateRequest_1.default)(order_validation_1.reopenOrderValidationSchema), order_controller_1.OrderController.reopenOrderController);
+// ৫.২ Super Admin Action: Paid অনলাইন Rejected অর্ডারকে Refunded মার্ক করা
+router.post('/:id/mark-refunded', auth_1.authMiddleware, auth_1.authorizeSuperAdmin, (0, validateRequest_1.default)(order_validation_1.markOrderRefundedValidationSchema), order_controller_1.OrderController.markOrderRefundedController);
 // ৪.৫ নির্দিষ্ট অর্ডারের চ্যাট মেসেজ রিটার্ন করা
 router.get('/:id/messages', auth_1.authMiddleware, order_controller_1.OrderController.getOrderMessagesController);
 // ৬. লাইভ চ্যাট মেসেজ পাঠানো

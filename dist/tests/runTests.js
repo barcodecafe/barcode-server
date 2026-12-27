@@ -6,6 +6,7 @@ process.env.DATABASE_URL = process.env.DATABASE_URL || 'mongodb://localhost:2701
 process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test_jwt_access_secret_1234567890';
 const testRunner_1 = require("./testRunner");
 const order_pricing_test_1 = require("./order.pricing.test");
+const order_resolution_test_1 = require("./order.resolution.test");
 const coupon_rollback_test_1 = require("./coupon.rollback.test");
 const auth_security_test_1 = require("./auth.security.test");
 const marketing_test_1 = require("./marketing.test");
@@ -15,6 +16,7 @@ console.log('======================================================');
 const startTime = Date.now();
 try {
     (0, order_pricing_test_1.runOrderPricingTests)();
+    (0, order_resolution_test_1.runOrderResolutionTests)();
     (0, coupon_rollback_test_1.runCouponRollbackTests)();
     (0, auth_security_test_1.runAuthSecurityTests)();
     (0, marketing_test_1.runMarketingTests)();

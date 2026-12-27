@@ -6,6 +6,7 @@ process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test_jwt_acces
 
 import { runner } from './testRunner';
 import { runOrderPricingTests } from './order.pricing.test';
+import { runOrderResolutionTests } from './order.resolution.test';
 import { runCouponRollbackTests } from './coupon.rollback.test';
 import { runAuthSecurityTests } from './auth.security.test';
 import { runMarketingTests } from './marketing.test';
@@ -18,6 +19,7 @@ const startTime = Date.now();
 
 try {
   runOrderPricingTests();
+  runOrderResolutionTests();
   runCouponRollbackTests();
   runAuthSecurityTests();
   runMarketingTests();

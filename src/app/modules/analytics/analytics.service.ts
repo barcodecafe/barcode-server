@@ -8,7 +8,7 @@ import { cached } from '../../utils/ttlCache';
 // Rejected বাদ দিয়ে valid orders
 // 'Awaiting Payment' orders are not real orders yet — they must not appear in
 // revenue, top dishes or any other business figure until the money arrives.
-const VALID = { status: { $nin: ['Rejected', 'Awaiting Payment'] } };
+const VALID = { status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] } };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 

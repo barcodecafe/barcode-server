@@ -89,7 +89,7 @@ const posLookupService = async (rawQuery: string) => {
     {
       $match: {
         'user.id': String(validUser._id),
-        status: { $nin: ['Rejected', 'Awaiting Payment'] },
+        status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] },
       },
     },
     {
@@ -170,7 +170,7 @@ const getPublicMembershipService = async (rawQuery: string) => {
     {
       $match: {
         'user.id': String(validUser._id),
-        status: { $nin: ['Rejected', 'Awaiting Payment'] },
+        status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] },
       },
     },
     {

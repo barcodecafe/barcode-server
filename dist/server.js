@@ -56,6 +56,7 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const app_1 = __importStar(require("./app"));
 const config_1 = __importDefault(require("./app/config"));
 const order_model_1 = require("./app/modules/order/order.model");
+const order_interface_1 = require("./app/modules/order/order.interface");
 const order_service_1 = require("./app/modules/order/order.service");
 const branch_model_1 = require("./app/modules/branch/branch.model");
 const feedback_model_1 = require("./app/modules/feedback/feedback.model");
@@ -103,18 +104,7 @@ function syncBranchRatings() {
 function syncLegacyPaidOrders() {
     return __awaiter(this, void 0, void 0, function* () {
         try {
-            const res = yield order_model_1.Order.updateMany({
-                paymentStatus: { $ne: 'Paid' },
-                $or: [
-                    {
-                        paymentMethod: { $nin: ['cod', 'COD', 'Cash on Delivery', 'cash on delivery'] },
-                        status: { $in: ['Delivered', 'Accepted', 'Preparing', 'Ready to Pick', 'Out for Delivery'] },
-                    },
-                    {
-                        transactionId: { $exists: true, $ne: '' },
-                    },
-                ],
-            }, {
+            const res = yield order_model_1.Order.updateMany(order_interface_1.LEGACY_PAID_SYNC_FILTER, {
                 $set: { paymentStatus: 'Paid' },
             });
             if (res.modifiedCount > 0) {

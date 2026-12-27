@@ -89,7 +89,7 @@ const posLookupService = (rawQuery) => __awaiter(void 0, void 0, void 0, functio
         {
             $match: {
                 'user.id': String(validUser._id),
-                status: { $nin: ['Rejected', 'Awaiting Payment'] },
+                status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] },
             },
         },
         {
@@ -163,7 +163,7 @@ const getPublicMembershipService = (rawQuery) => __awaiter(void 0, void 0, void 
         {
             $match: {
                 'user.id': String(validUser._id),
-                status: { $nin: ['Rejected', 'Awaiting Payment'] },
+                status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] },
             },
         },
         {

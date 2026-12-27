@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.addMessageValidationSchema = exports.updateStatusValidationSchema = exports.createOrderValidationSchema = exports.OrderStatusEnum = exports.PaymentMethodEnum = void 0;
+exports.addMessageValidationSchema = exports.markOrderRefundedValidationSchema = exports.reopenOrderValidationSchema = exports.updateStatusValidationSchema = exports.createOrderValidationSchema = exports.OrderStatusEnum = exports.PaymentMethodEnum = void 0;
 const zod_1 = require("zod");
 const marketing_attribution_1 = require("../marketing/marketing.attribution");
 exports.PaymentMethodEnum = zod_1.z.enum([
@@ -61,6 +61,28 @@ exports.createOrderValidationSchema = zod_1.z.object({
 exports.updateStatusValidationSchema = zod_1.z.object({
     body: zod_1.z.object({
         status: exports.OrderStatusEnum,
+        riderAcceptStatus: zod_1.z.string().optional(),
+        rejectionReason: zod_1.z.string().trim().max(500).optional(),
+    }),
+});
+exports.reopenOrderValidationSchema = zod_1.z.object({
+    body: zod_1.z.object({
+        targetStatus: zod_1.z.enum(['Accepted', 'Delivered']).default('Delivered'),
+        reason: zod_1.z
+            .string()
+            .trim()
+            .min(5, 'Please provide a clear reason (minimum 5 characters)')
+            .max(500, 'Reason cannot exceed 500 characters'),
+    }),
+});
+exports.markOrderRefundedValidationSchema = zod_1.z.object({
+    body: zod_1.z.object({
+        refundReference: zod_1.z
+            .string()
+            .trim()
+            .min(2, 'Refund reference or Transaction ID is required')
+            .max(150, 'Refund reference cannot exceed 150 characters'),
+        refundNote: zod_1.z.string().trim().max(500).optional(),
     }),
 });
 exports.addMessageValidationSchema = zod_1.z.object({

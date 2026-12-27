@@ -79,7 +79,7 @@ const getPopularFoodsService = async (limit = 6) => {
   const [rawFoods, sales] = await Promise.all([
     Food.find({}).lean(),
     Order.aggregate([
-      { $match: { status: { $nin: ['Rejected', 'Awaiting Payment'] } } },
+      { $match: { status: { $nin: ['Rejected', 'Awaiting Payment', 'Cancelled'] } } },
       { $unwind: '$items' },
       { $group: { _id: '$items.id', sold: { $sum: '$items.quantity' } } },
     ]),

@@ -91,6 +91,18 @@ export const isSuperAdminRole = (role?: string): boolean =>
 export const isAdminRole = (role?: string): boolean =>
   ADMIN_ROLES.includes(String(role || '').toLowerCase());
 
+// Strict Super Admin guard — regular admins and branch managers cannot pass
+export const authorizeSuperAdmin = (req: Request, res: Response, next: NextFunction) => {
+  const user = (req as any).user;
+  if (!user || !isSuperAdminRole(user.role)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: Only Super Admin can perform this action',
+    });
+  }
+  return next();
+};
+
 // Role-based Authorization middleware
 // Usage: authorize('admin') → only listed roles or admin roles can pass
 export const authorize = (...allowedRoles: string[]) => {

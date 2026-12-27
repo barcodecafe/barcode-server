@@ -6,6 +6,7 @@ import { User } from '../user/user.model';
 import { CouponService } from '../coupon/coupon.service';
 import { AWAITING_PAYMENT } from '../order/order.interface';
 import { restockOrderItems } from '../order/order.service';
+import { isAdminRole } from '../../middlewares/auth';
 import { SslcommerzService, isDemoMode } from './sslcommerz.service';
 import { trackServerPurchase } from '../marketing/marketing.capi';
 
@@ -34,9 +35,9 @@ const markOrderPaid = async (
     valId?: string;
   },
 ) => {
-  // অনলাইন অর্ডার এতক্ষণ 'Awaiting Payment'-এ ধরে রাখা ছিল — আসল অর্ডার নয়।
+  // অনলাইন অর্ডার এতক্ষণ 'Awaiting Payment' (বা অসম্পূর্ণ পেমেন্টে 'Cancelled')-এ ধরে রাখা ছিল — আসল অর্ডার নয়।
   // টাকা নিশ্চিত হলো, তাই এখনই সেটা সত্যিকারের অর্ডার হয়ে অ্যাডমিনের কিউতে ঢোকে।
-  const isHeld = order.status === AWAITING_PAYMENT;
+  const isHeld = order.status === AWAITING_PAYMENT || order.status === 'Cancelled';
 
   const setFields: Record<string, any> = {
     paymentStatus: 'Paid',
@@ -138,12 +139,25 @@ const initPaymentService = async (
   const order = await Order.findById(orderId);
   if (!order) { const e: any = new Error('Order not found'); e.status = 404; throw e; }
 
-  // ownership — owner বা admin
-  if (actor.role !== 'admin' && order.user.id !== actor._id) {
+  // ownership — owner বা admin/super_admin
+  if (!isAdminRole(actor.role) && order.user.id !== actor._id) {
     const e: any = new Error('You are not allowed to pay for this order'); e.status = 403; throw e;
   }
   if (order.paymentStatus === 'Paid') {
     const e: any = new Error('This order is already paid.'); e.status = 400; throw e;
+  }
+  if (order.paymentStatus === 'Refunded') {
+    const e: any = new Error('This order has already been refunded.'); e.status = 400; throw e;
+  }
+  if (order.status === 'Rejected') {
+    const e: any = new Error('This order was rejected and cannot be paid.'); e.status = 400; throw e;
+  }
+  if (order.paymentStatus === 'Failed' || order.paymentStatus === 'Cancelled' || order.status === 'Cancelled') {
+    const e: any = new Error(
+      'This payment session was cancelled or expired and any stock, coupons, or points were restored. Please place a new order.'
+    );
+    e.status = 400;
+    throw e;
   }
 
   const tranId = String(order._id); // unique
@@ -427,7 +441,7 @@ const getPaymentStatusService = async (orderId: string, actor: { _id: string; ro
   if (!isValidObjectId(orderId)) return null;
   const order = await Order.findById(orderId);
   if (!order) return null;
-  if (actor.role !== 'admin' && order.user.id !== actor._id) {
+  if (!isAdminRole(actor.role) && order.user.id !== actor._id) {
     const e: any = new Error('Not allowed'); e.status = 403; throw e;
   }
   return {

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Order } from '../order/order.model';
+import { AWAITING_PAYMENT } from '../order/order.interface';
 import { User } from '../user/user.model';
 import { CouponService } from '../coupon/coupon.service';
 import { PaymentService } from './payment.service';
@@ -28,7 +29,7 @@ export const runPaymentReconciliation = async () => {
       transactionId: { $exists: true, $ne: '' },
       createdAt: { $lt: tenMinutesAgo },
     })
-      .select('_id transactionId createdAt user paymentStatus total items pointsRedeemed couponCode')
+      .select('_id status transactionId createdAt user paymentStatus total items pointsRedeemed couponCode')
       .limit(50)
       .lean();
 
@@ -58,7 +59,10 @@ export const runPaymentReconciliation = async () => {
           const expiredOrder = await Order.findOneAndUpdate(
             { _id: order._id, paymentStatus: 'Pending' },
             {
-              $set: { paymentStatus: 'Failed' },
+              $set: {
+                paymentStatus: 'Failed',
+                ...(order.status === AWAITING_PAYMENT ? { status: 'Cancelled' } : {}),
+              },
               $push: {
                 chatHistory: {
                   sender: 'admin',

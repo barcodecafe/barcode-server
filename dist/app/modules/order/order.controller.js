@@ -205,9 +205,29 @@ const getOrderByIdController = (req, res) => __awaiter(void 0, void 0, void 0, f
         res.status(error.status || 500).json({ success: false, message: error.message });
     }
 });
+const emitOrderSocketEvents = (req, order, statusOverride) => {
+    var _a;
+    const io = req.app.get('io');
+    if (!io || !order)
+        return;
+    const orderId = String(order.id || order._id || req.params.id || '');
+    const status = statusOverride || order.status;
+    const payload = { orderId, status, order };
+    io.to('admins').emit('order_status_updated', payload);
+    io.to('admins').emit('order_updated', order);
+    io.to(`order:${orderId}`).emit('order_status_updated', payload);
+    io.to(`order:${orderId}`).emit('order_updated', order);
+    if (order.riderId) {
+        io.to(`rider:${order.riderId}`).emit('order_status_updated', payload);
+        io.to(`rider:${order.riderId}`).emit('rider_order_updated', order);
+    }
+    if ((_a = order.user) === null || _a === void 0 ? void 0 : _a.id) {
+        io.to(`user:${order.user.id}`).emit('order_status_updated', payload);
+        io.to(`user:${order.user.id}`).emit('order_updated', order);
+    }
+};
 // PATCH /api/orders/:id/status — Admin/Rider
 const updateStatusController = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    var _a;
     try {
         const actor = req.user;
         const role = String((actor === null || actor === void 0 ? void 0 : actor.role) || '').toLowerCase();
@@ -253,26 +273,14 @@ const updateStatusController = (req, res) => __awaiter(void 0, void 0, void 0, f
             rawStatus = 'Rejected';
         else if (lowerStatus === 'placed')
             rawStatus = 'Placed';
-        // req.body থেকে riderAcceptStatus এক্সট্র্যাক্ট করে সার্ভিসে ৩ নম্বর প্যারামিটার হিসেবে পাস করা হলো
+        // req.body থেকে riderAcceptStatus ও rejectionReason এক্সট্র্যাক্ট করে সার্ভিসে পাস করা হলো
         const riderAcceptStatus = req.body.riderAcceptStatus || null;
-        const order = yield order_service_1.OrderService.updateOrderStatusService(req.params.id, rawStatus, riderAcceptStatus);
-        // ⚡ Socket Notification: Status Changed (Scoped to Rooms)
-        const io = req.app.get('io');
-        if (io) {
-            const payload = { orderId: req.params.id, status: rawStatus, order };
-            io.to('admins').emit('order_status_updated', payload);
-            io.to('admins').emit('order_updated', order);
-            io.to(`order:${req.params.id}`).emit('order_status_updated', payload);
-            io.to(`order:${req.params.id}`).emit('order_updated', order);
-            if (order.riderId) {
-                io.to(`rider:${order.riderId}`).emit('order_status_updated', payload);
-                io.to(`rider:${order.riderId}`).emit('rider_order_updated', order);
-            }
-            if ((_a = order.user) === null || _a === void 0 ? void 0 : _a.id) {
-                io.to(`user:${order.user.id}`).emit('order_status_updated', payload);
-                io.to(`user:${order.user.id}`).emit('order_updated', order);
-            }
-        }
+        const rejectionReason = typeof req.body.rejectionReason === 'string' ? req.body.rejectionReason.trim() : '';
+        const order = yield order_service_1.OrderService.updateOrderStatusService(req.params.id, rawStatus, riderAcceptStatus, {
+            rejectionReason,
+            actorId: String((actor === null || actor === void 0 ? void 0 : actor._id) || ''),
+        });
+        emitOrderSocketEvents(req, order, rawStatus);
         res.status(200).json({ success: true, message: 'Status updated', data: order });
     }
     catch (error) {
@@ -506,6 +514,52 @@ const getOrderMessagesController = (req, res) => __awaiter(void 0, void 0, void 
         res.status(error.status || 500).json({ success: false, message: error.message });
     }
 });
+// POST /api/orders/:id/reopen — Super Admin Override
+const reopenOrderController = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const actor = req.user;
+        const order = yield order_service_1.OrderService.reopenRejectedOrderService(req.params.id, {
+            targetStatus: req.body.targetStatus || 'Delivered',
+            reason: req.body.reason,
+        }, {
+            _id: String((actor === null || actor === void 0 ? void 0 : actor._id) || ''),
+            email: actor === null || actor === void 0 ? void 0 : actor.email,
+            name: actor === null || actor === void 0 ? void 0 : actor.name,
+        });
+        emitOrderSocketEvents(req, order, order.status);
+        res.status(200).json({
+            success: true,
+            message: `Order reopened and updated to ${order.status}`,
+            data: order,
+        });
+    }
+    catch (error) {
+        res.status(error.status || 500).json({ success: false, message: error.message });
+    }
+});
+// POST /api/orders/:id/mark-refunded — Super Admin Manual Refund Recording
+const markOrderRefundedController = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const actor = req.user;
+        const order = yield order_service_1.OrderService.markOrderRefundedService(req.params.id, {
+            refundReference: req.body.refundReference,
+            refundNote: req.body.refundNote,
+        }, {
+            _id: String((actor === null || actor === void 0 ? void 0 : actor._id) || ''),
+            email: actor === null || actor === void 0 ? void 0 : actor.email,
+            name: actor === null || actor === void 0 ? void 0 : actor.name,
+        });
+        emitOrderSocketEvents(req, order, order.status);
+        res.status(200).json({
+            success: true,
+            message: 'Order marked as Refunded',
+            data: order,
+        });
+    }
+    catch (error) {
+        res.status(error.status || 500).json({ success: false, message: error.message });
+    }
+});
 exports.OrderController = {
     submitDailyCashController,
     confirmCashSettlementController,
@@ -515,6 +569,8 @@ exports.OrderController = {
     getOrderByIdController,
     getOrderMessagesController,
     updateStatusController,
+    reopenOrderController,
+    markOrderRefundedController,
     addMessageController,
     assignRiderController,
     acceptRiderController,

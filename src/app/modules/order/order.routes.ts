@@ -1,10 +1,12 @@
 import express from 'express';
 import { OrderController } from './order.controller';
-import { authMiddleware, authorize } from '../../middlewares/auth';
+import { authMiddleware, authorize, authorizeSuperAdmin } from '../../middlewares/auth';
 import validateRequest from '../../middlewares/validateRequest';
 import {
   createOrderValidationSchema,
   updateStatusValidationSchema,
+  reopenOrderValidationSchema,
+  markOrderRefundedValidationSchema,
   addMessageValidationSchema,
 } from './order.validation';
 
@@ -39,6 +41,24 @@ router.patch(
   authorize('admin', 'super_admin', 'rider'),
   validateRequest(updateStatusValidationSchema),
   OrderController.updateStatusController
+);
+
+// ৫.১ Super Admin Override: Rejected অর্ডার পুনরায় সচল / Delivered করা
+router.post(
+  '/:id/reopen',
+  authMiddleware,
+  authorizeSuperAdmin,
+  validateRequest(reopenOrderValidationSchema),
+  OrderController.reopenOrderController
+);
+
+// ৫.২ Super Admin Action: Paid অনলাইন Rejected অর্ডারকে Refunded মার্ক করা
+router.post(
+  '/:id/mark-refunded',
+  authMiddleware,
+  authorizeSuperAdmin,
+  validateRequest(markOrderRefundedValidationSchema),
+  OrderController.markOrderRefundedController
 );
 
 // ৪.৫ নির্দিষ্ট অর্ডারের চ্যাট মেসেজ রিটার্ন করা

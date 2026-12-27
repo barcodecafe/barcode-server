@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import app, { allowedOrigins } from './app';
 import config from './app/config';
 import { Order } from './app/modules/order/order.model';
+import { LEGACY_PAID_SYNC_FILTER } from './app/modules/order/order.interface';
 import { OrderService } from './app/modules/order/order.service';
 import { Branch } from './app/modules/branch/branch.model';
 import { Feedback } from './app/modules/feedback/feedback.model';
@@ -52,18 +53,7 @@ async function syncBranchRatings() {
 async function syncLegacyPaidOrders() {
   try {
     const res = await Order.updateMany(
-      {
-        paymentStatus: { $ne: 'Paid' },
-        $or: [
-          {
-            paymentMethod: { $nin: ['cod', 'COD', 'Cash on Delivery', 'cash on delivery'] },
-            status: { $in: ['Delivered', 'Accepted', 'Preparing', 'Ready to Pick', 'Out for Delivery'] },
-          },
-          {
-            transactionId: { $exists: true, $ne: '' },
-          },
-        ],
-      },
+      LEGACY_PAID_SYNC_FILTER,
       {
         $set: { paymentStatus: 'Paid' },
       },

@@ -8,6 +8,7 @@ export type OrderStatus =
   | 'Ready to Pick'
   | 'Out for Delivery'
   | 'Delivered'
+  | 'Cancelled'
   | 'Rejected';
 
 export const ORDER_STATUSES: OrderStatus[] = [
@@ -18,6 +19,7 @@ export const ORDER_STATUSES: OrderStatus[] = [
   'Ready to Pick',
   'Out for Delivery',
   'Delivered',
+  'Cancelled',
   'Rejected',
 ];
 
@@ -33,7 +35,28 @@ export const ORDER_STATUSES: OrderStatus[] = [
 export const AWAITING_PAYMENT: OrderStatus = 'Awaiting Payment';
 
 /** Statuses that are not a live order in the business sense. */
-export const NON_LIVE_STATUSES: OrderStatus[] = ['Awaiting Payment'];
+export const NON_LIVE_STATUSES: OrderStatus[] = ['Awaiting Payment', 'Cancelled'];
+
+/**
+ * Filter used on startup to recover truly legacy online orders created before
+ * `paymentStatus` existed. Never upgrades Pending/Failed/Cancelled/Refunded
+ * orders purely on `transactionId` (which is written before gateway payment).
+ */
+export const LEGACY_PAID_SYNC_FILTER = {
+  paymentStatus: 'Pending',
+  paymentMethod: { $nin: ['cod', 'COD', 'Cash on Delivery', 'cash on delivery'] },
+  $or: [
+    {
+      status: { $in: ['Delivered', 'Accepted', 'Preparing', 'Ready to Pick', 'Out for Delivery'] },
+    },
+    {
+      valId: { $exists: true, $ne: '' },
+    },
+    {
+      bankTranId: { $exists: true, $ne: '' },
+    },
+  ],
+};
 
 // Payment lifecycle. Only the server ever writes these — a client cannot claim
 // to have paid. 'Cancelled' means the customer backed out at the gateway,
@@ -81,6 +104,18 @@ export interface IChatMessage {
   sender: string; // admin | customer | rider | system
   senderName: string;
   text: string;
+  timestamp: Date;
+}
+
+export interface IOrderOverrideEntry {
+  action: 'reopen' | 'refund';
+  fromStatus: string;
+  toStatus: string;
+  reason: string;
+  reference?: string;
+  adminId: string;
+  adminEmail?: string;
+  adminName?: string;
   timestamp: Date;
 }
 
@@ -136,6 +171,16 @@ export interface IOrder {
   // 📊 Digital marketing attribution & server/browser deduplication ID
   attribution?: IMarketingAttribution;
   marketingEventId?: string;
+
+  // 🛡️ Rejection & Super Admin Override / Manual Refund Audit Trail
+  rejectionReason?: string;
+  rejectedAt?: Date | null;
+  rejectedBy?: string | null;
+  refundReference?: string;
+  refundNote?: string;
+  refundedAt?: Date | null;
+  refundedBy?: string | null;
+  overrideHistory?: IOrderOverrideEntry[];
 
   createdAt?: Date;
   updatedAt?: Date;

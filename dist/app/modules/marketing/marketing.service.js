@@ -200,7 +200,7 @@ const getAttributionReportService = (...args_1) => __awaiter(void 0, [...args_1]
     const since = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
     const liveFilter = {
         createdAt: { $gte: since },
-        status: { $nin: [order_interface_1.AWAITING_PAYMENT, 'Rejected', 'REJECTED'] },
+        status: { $nin: [order_interface_1.AWAITING_PAYMENT, 'Cancelled', 'Rejected', 'REJECTED'] },
         $or: [
             { paymentMethod: 'cod' },
             { paymentStatus: 'Paid' },

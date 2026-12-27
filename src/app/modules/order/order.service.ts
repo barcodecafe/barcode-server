@@ -632,10 +632,11 @@ const getAllOrdersService = async (
 ) => {
   // 🔒 অনলাইন অর্ডারে টাকা পাওয়ার আগ পর্যন্ত (বা ক্যানসেল/ফেল করলে) অ্যাডমিন কিউতে কোনোভাবেই আসবে না
   const filter: any = {
-    status: { $ne: AWAITING_PAYMENT },
+    status: { $nin: NON_LIVE_STATUSES },
     $or: [
       { paymentMethod: "cod" },
       { paymentStatus: "Paid" },
+      { paymentStatus: "Refunded" },
       { paymentMethod: { $exists: false } },
     ],
   };
@@ -668,7 +669,7 @@ const getOrdersForUserService = async (
   page: number = 1,
 ) => {
   const filter: any = { "user.id": userId };
-  if (active === true) filter.status = { $nin: ["Delivered", "Rejected"] };
+  if (active === true) filter.status = { $nin: ["Delivered", "Rejected", "Cancelled"] };
 
   let query = Order.find(filter)
     .select(LIST_PROJECTION)
@@ -695,7 +696,7 @@ const getOrdersForRiderService = async (
     ]
   };
   
-  if (active === true) filter.status = { $nin: ["Delivered", "Rejected"] };
+  if (active === true) filter.status = { $nin: ["Delivered", "Rejected", "Cancelled"] };
 
   let query = Order.find(filter)
     .select(LIST_PROJECTION)
@@ -718,7 +719,7 @@ const syncRiderAvailability = async (riderId?: string | null) => {
   const activeCount = await Order.countDocuments({
     riderId,
     riderAcceptStatus: "accepted",
-    status: { $nin: ["Delivered", "Rejected"] },
+    status: { $nin: ["Delivered", "Rejected", "Cancelled"] },
   });
   await User.updateOne(
     { _id: riderId, role: "rider" },
@@ -737,7 +738,8 @@ const LEGACY_MAP: Record<string, OrderStatus> = {
 const updateOrderStatusService = async (
   id: string, 
   rawStatus: string, 
-  riderAcceptStatus?: string
+  riderAcceptStatus?: string,
+  options?: { rejectionReason?: string; actorId?: string }
 ) => {
   if (!isValidObjectId(id)) {
     const err: any = new Error("Order not found");
@@ -851,6 +853,13 @@ const updateOrderStatusService = async (
     newStatus === "Rejected" &&
     oldStatus !== "Rejected"
   ) {
+    const cleanReason = String(options?.rejectionReason || "").trim();
+    if (cleanReason) {
+      order.rejectionReason = cleanReason;
+    }
+    order.rejectedAt = new Date();
+    order.rejectedBy = options?.actorId ? String(options.actorId) : null;
+
     await restockOrderItems(order.items);
     if ((order.pointsRedeemed || 0) > 0) {
       await User.findByIdAndUpdate(order.user.id, {
@@ -878,7 +887,10 @@ const updateOrderStatusService = async (
       "Your order has been accepted! Kitchen preparation will begin shortly.";
     senderName = "Barcode Admin";
   } else if (newStatus === "Rejected") {
-    text = "We regret to inform you that your order has been rejected.";
+    const cleanReason = String(options?.rejectionReason || "").trim();
+    text = cleanReason
+      ? `We regret to inform you that your order has been rejected. Reason: ${cleanReason}`
+      : "We regret to inform you that your order has been rejected.";
     senderName = "Barcode Admin";
   } else if (newStatus === "Preparing") {
     text = "Chef is now preparing your delicious food!";
@@ -1290,7 +1302,7 @@ const recheckPaymentService = async (id: string) => {
 
   order.paymentStatus = "Paid";
 
-  if (order.status === AWAITING_PAYMENT) {
+  if (order.status === AWAITING_PAYMENT || order.status === "Cancelled") {
     order.status = "Placed";
     order.chatHistory.push({
       sender: "admin",
@@ -1327,6 +1339,268 @@ const getOrderMessagesService = async (id: string, actor: { _id: string; role: s
   return order.chatHistory || [];
 };
 
+export const assertCanReopenOrder = (order: any, targetStatus: string) => {
+  const currentStatus = String(order?.status || "").trim().toUpperCase();
+  if (currentStatus !== "REJECTED") {
+    const err: any = new Error("Only Rejected orders can be reopened.");
+    err.status = 400;
+    throw err;
+  }
+
+  const ps = String(order?.paymentStatus || "").trim().toLowerCase();
+  if (ps === "refunded") {
+    const err: any = new Error(
+      "This order has already been marked as Refunded and cannot be reopened."
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const pm = String(order?.paymentMethod || "cod").trim().toLowerCase();
+  if (pm !== "cod" && ps !== "paid") {
+    const err: any = new Error(
+      `Cannot reopen unpaid online order. Payment status is "${order?.paymentStatus || "Pending"}".`
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  if (targetStatus !== "Accepted" && targetStatus !== "Delivered") {
+    const err: any = new Error(
+      'Invalid target status for reopen. Must be "Accepted" or "Delivered".'
+    );
+    err.status = 400;
+    throw err;
+  }
+};
+
+export const assertCanMarkOrderRefunded = (order: any) => {
+  const pm = String(order?.paymentMethod || "cod").trim().toLowerCase();
+  if (pm === "cod") {
+    const err: any = new Error("Cash on Delivery (COD) orders do not require online refund.");
+    err.status = 400;
+    throw err;
+  }
+
+  const currentStatus = String(order?.status || "").trim().toUpperCase();
+  if (currentStatus !== "REJECTED") {
+    const err: any = new Error("Only Rejected orders can be marked as Refunded.");
+    err.status = 400;
+    throw err;
+  }
+
+  const ps = String(order?.paymentStatus || "").trim().toLowerCase();
+  if (ps === "refunded") {
+    const err: any = new Error("This order has already been marked as Refunded.");
+    err.status = 400;
+    throw err;
+  }
+
+  if (ps !== "paid") {
+    const err: any = new Error(
+      `Cannot mark an unpaid order as Refunded (current payment status: "${order?.paymentStatus || "Pending"}").`
+    );
+    err.status = 400;
+    throw err;
+  }
+};
+
+const reapplyOrderStockOnReopen = async (items: any[]) => {
+  if (!Array.isArray(items)) return;
+  for (const item of items) {
+    if (!item?.id) continue;
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    try {
+      const foodDoc = await Food.findOne({ id: Number(item.id) }).select("stock").lean();
+      if (foodDoc && (foodDoc as any).stock !== null && (foodDoc as any).stock !== undefined) {
+        const currentStock = Math.max(0, Number((foodDoc as any).stock) || 0);
+        const nextStock = Math.max(0, currentStock - qty);
+        await Food.updateOne(
+          { id: Number(item.id), stock: { $ne: null } },
+          { $set: { stock: nextStock, ...(nextStock === 0 ? { isAvailable: false } : {}) } }
+        );
+      }
+    } catch {
+      // Do not fail Super Admin override if a legacy food item was deleted
+    }
+  }
+};
+
+// 👑 Super Admin Override: Reopen a Rejected order (e.g. food was later delivered manually)
+const reopenRejectedOrderService = async (
+  id: string,
+  payload: { targetStatus: "Accepted" | "Delivered"; reason: string },
+  actor: { _id: string; email?: string; name?: string }
+) => {
+  if (!isValidObjectId(id)) {
+    const err: any = new Error("Order not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const order = await Order.findById(id);
+  if (!order) {
+    const err: any = new Error("Order not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const targetStatus = payload.targetStatus || "Delivered";
+  const reason = String(payload.reason || "").trim();
+  if (reason.length < 5) {
+    const err: any = new Error("Please provide a clear reason (minimum 5 characters).");
+    err.status = 400;
+    throw err;
+  }
+
+  assertCanReopenOrder(order, targetStatus);
+
+  const previousStatus = String(order.status || "Rejected");
+
+  // Re-deduct stock & re-claim coupon/points where possible without blocking override
+  await reapplyOrderStockOnReopen(order.items);
+  const redeemedPts = Number(order.pointsRedeemed) || 0;
+  if (redeemedPts > 0 && order.user?.id) {
+    await User.findOneAndUpdate(
+      { _id: order.user.id, points: { $gte: redeemedPts } },
+      { $inc: { points: -redeemedPts } }
+    ).catch(() => {});
+  }
+  if (order.couponCode) {
+    await CouponService.markCouponAsUsedService(order.couponCode, order.user?.phone).catch(() => {});
+  }
+
+  const isPickupOrderInReopen = order.orderType
+    ? order.orderType === "pickup"
+    : Boolean(order.pickupBranchId || order.pickupBranchName || order.deliveryArea === "Self Pickup");
+
+  order.status = targetStatus;
+
+  if (targetStatus === "Delivered") {
+    if (!order.riderEmploymentType && order.riderId && isValidObjectId(order.riderId)) {
+      const assignedRider = await User.findById(order.riderId).lean();
+      if (assignedRider) {
+        order.riderEmploymentType = assignedRider.employmentType || "permanent";
+        order.riderCommissionRate =
+          assignedRider.employmentType === "freelance" ? assignedRider.commissionRate || 15 : 0;
+      }
+    }
+    if (!order.deliveredAt) {
+      order.deliveredAt = new Date();
+    }
+    order.cashCollected = isPickupOrderInReopen ? 0 : cashCollectedFor(order);
+    order.riderCommission =
+      !isPickupOrderInReopen &&
+      order.riderId &&
+      String(order.riderAcceptStatus || "").toLowerCase() === "accepted"
+        ? riderCommissionFor(order)
+        : 0;
+
+    if (!order.pointsEarned && order.user?.id) {
+      const earned = pointsForSubtotal(order.subtotal);
+      if (earned > 0) {
+        order.pointsEarned = earned;
+        await User.findByIdAndUpdate(order.user.id, { $inc: { points: earned } }).catch(() => {});
+      }
+    }
+  }
+
+  if (!Array.isArray(order.overrideHistory)) {
+    order.overrideHistory = [];
+  }
+  order.overrideHistory.push({
+    action: "reopen",
+    fromStatus: previousStatus,
+    toStatus: targetStatus,
+    reason,
+    reference: "",
+    adminId: String(actor?._id || ""),
+    adminEmail: String(actor?.email || ""),
+    adminName: String(actor?.name || actor?.email || "Super Admin"),
+    timestamp: new Date(),
+  });
+
+  order.chatHistory.push({
+    sender: "admin",
+    senderName: "Super Admin",
+    text:
+      targetStatus === "Delivered"
+        ? `Order reopened and marked Delivered by Super Admin. Note: ${reason}`
+        : `Order reopened and restored to Accepted queue by Super Admin. Note: ${reason}`,
+    timestamp: new Date(),
+  } as IChatMessage);
+
+  await order.save();
+
+  if (order.riderId) {
+    await syncRiderAvailability(order.riderId);
+  }
+
+  return order;
+};
+
+// 👑 Super Admin Action: Mark a Rejected Paid Online order as Refunded with reference ID
+const markOrderRefundedService = async (
+  id: string,
+  payload: { refundReference: string; refundNote?: string },
+  actor: { _id: string; email?: string; name?: string }
+) => {
+  if (!isValidObjectId(id)) {
+    const err: any = new Error("Order not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const order = await Order.findById(id);
+  if (!order) {
+    const err: any = new Error("Order not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const refundReference = String(payload.refundReference || "").trim();
+  const refundNote = String(payload.refundNote || "").trim();
+  if (refundReference.length < 2) {
+    const err: any = new Error("Refund reference or Transaction ID is required.");
+    err.status = 400;
+    throw err;
+  }
+
+  assertCanMarkOrderRefunded(order);
+
+  const previousPaymentStatus = String(order.paymentStatus || "Paid");
+  order.paymentStatus = "Refunded";
+  order.refundReference = refundReference;
+  order.refundNote = refundNote;
+  order.refundedAt = new Date();
+  order.refundedBy = String(actor?._id || "");
+
+  if (!Array.isArray(order.overrideHistory)) {
+    order.overrideHistory = [];
+  }
+  order.overrideHistory.push({
+    action: "refund",
+    fromStatus: previousPaymentStatus,
+    toStatus: "Refunded",
+    reason: refundNote || "Manual refund completed",
+    reference: refundReference,
+    adminId: String(actor?._id || ""),
+    adminEmail: String(actor?.email || ""),
+    adminName: String(actor?.name || actor?.email || "Super Admin"),
+    timestamp: new Date(),
+  });
+
+  order.chatHistory.push({
+    sender: "admin",
+    senderName: "Barcode Accounts",
+    text: `Your refund has been processed (Ref: ${refundReference}).${refundNote ? ` Note: ${refundNote}` : ""} Please allow 3–7 business days depending on your bank/MFS provider.`,
+    timestamp: new Date(),
+  } as IChatMessage);
+
+  await order.save();
+  return order;
+};
+
 export const OrderService = {
   getPendingCountService,
   submitRiderDailyCashService,
@@ -1340,6 +1614,8 @@ export const OrderService = {
   getOrderByIdService,
   getOrderMessagesService,
   updateOrderStatusService,
+  reopenRejectedOrderService,
+  markOrderRefundedService,
   addChatMessageService,
   assignRiderToOrderService,
   acceptRiderOrderService,

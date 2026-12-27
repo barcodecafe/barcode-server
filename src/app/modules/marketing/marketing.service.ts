@@ -206,7 +206,7 @@ const getAttributionReportService = async (days: number = 30) => {
 
   const liveFilter = {
     createdAt: { $gte: since },
-    status: { $nin: [AWAITING_PAYMENT, 'Rejected', 'REJECTED'] },
+    status: { $nin: [AWAITING_PAYMENT, 'Cancelled', 'Rejected', 'REJECTED'] },
     $or: [
       { paymentMethod: 'cod' },
       { paymentStatus: 'Paid' },

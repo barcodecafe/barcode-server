@@ -12,7 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkPermission = exports.authorize = exports.isAdminRole = exports.isSuperAdminRole = exports.ADMIN_ROLES = exports.SUPER_ADMIN_ROLES = exports.optionalAuth = exports.authMiddleware = void 0;
+exports.checkPermission = exports.authorize = exports.authorizeSuperAdmin = exports.isAdminRole = exports.isSuperAdminRole = exports.ADMIN_ROLES = exports.SUPER_ADMIN_ROLES = exports.optionalAuth = exports.authMiddleware = void 0;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const config_1 = __importDefault(require("../config"));
 const user_model_1 = require("../modules/user/user.model");
@@ -80,6 +80,18 @@ const isSuperAdminRole = (role) => exports.SUPER_ADMIN_ROLES.includes(String(rol
 exports.isSuperAdminRole = isSuperAdminRole;
 const isAdminRole = (role) => exports.ADMIN_ROLES.includes(String(role || '').toLowerCase());
 exports.isAdminRole = isAdminRole;
+// Strict Super Admin guard — regular admins and branch managers cannot pass
+const authorizeSuperAdmin = (req, res, next) => {
+    const user = req.user;
+    if (!user || !(0, exports.isSuperAdminRole)(user.role)) {
+        return res.status(403).json({
+            success: false,
+            message: 'Forbidden: Only Super Admin can perform this action',
+        });
+    }
+    return next();
+};
+exports.authorizeSuperAdmin = authorizeSuperAdmin;
 // Role-based Authorization middleware
 // Usage: authorize('admin') → only listed roles or admin roles can pass
 const authorize = (...allowedRoles) => {
